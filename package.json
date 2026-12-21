@@ -4,7 +4,8 @@
   "version": "1.0.0",
   "scripts": {
     "test": "node verify.cjs",
-    "build": "python3 build.py"
+    "build": "python3 build.py",
+    "build:pages": "python3 build_pages.py"
   },
   "devDependencies": {
     "playwright-core": "1.66.1"

@@ -4,7 +4,7 @@ import sys
 root=Path(__file__).resolve().parent
 html=(root/'index.html').read_text()
 html=html.replace('<link rel="stylesheet" href="style.css">','<style>'+(root/'style.css').read_text()+'</style>')
-for script in ('three.min.js','mountain.js','world.js','rider.js','game.js'):
+for script in ('three.min.js','mountain.js','waltz-map.js','waltz.js','world.js','rider.js','game.js'):
     body=(root/script).read_text().replace('</script>',r'<\/script>')
     if script=='three.min.js':
         body='/* '+(root/'THREE-LICENSE.txt').read_text()+' */\n'+body

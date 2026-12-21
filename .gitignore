@@ -3,3 +3,5 @@ node_modules/
 Thaiwoo.html
 .DS_Store
 route*.jpg
+_site/
+__pycache__/

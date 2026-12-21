@@ -142,63 +142,7 @@ for (const r of runs) {
   r.drop = Math.round(pts[0].y - pts.at(-1).y);
   for (let p of pts) brush(dist, p.x, p.z, 9);
 }
-// The published gate elevations and course length constrain a fit to the mapped 4C line.
-function raceVariant(base) {
-  let r = {
-      id: "4C",
-      name: "华尔兹 · 赛段",
-      drop: 330,
-      length: 1123,
-      level: 1,
-    },
-    a = 742,
-    start = base.at(a),
-    data;
-  function fit(span) {
-    let delta0 = 395 - start.y,
-      delta1 = 65 - base.at(a + span).y;
-    let pts = [],
-      total = 0;
-    for (let i = 0; i <= 300; i++) {
-      let t = i / 300,
-        p = base.at(a + t * span);
-      p.y += mix(delta0, delta1, t);
-      if (i) total += p.distanceTo(pts[i - 1]);
-      pts.push(p);
-    }
-    data = pts;
-    return total;
-  }
-  let lo = 1000,
-    hi = 1200;
-  for (let i = 0; i < 26; i++) {
-    let m = (lo + hi) / 2;
-    if (fit(m) < 1123) lo = m;
-    else hi = m;
-  }
-  r.gates = Array.from({ length: 22 }, (_, i) => ({
-    s: 52 + 48 * i,
-    x: (i % 2 === 0 ? -1 : 1) * (6.4 + 1.3 * Math.sin(i * 1.77)),
-    radius: 4.4,
-  }));
-  r.line = data;
-  let arc = [0];
-  for (let i = 1; i < data.length; i++)
-    arc.push(arc[i - 1] + data[i].distanceTo(data[i - 1]));
-  r.at = (s) => {
-    s = clamp(s, 0, 1123);
-    let a = 0,
-      b = 300;
-    while (b - a > 1) {
-      let m = (a + b) >> 1;
-      if (arc[m] < s) a = m;
-      else b = m;
-    }
-    return data[a].clone().lerp(data[b], (s - arc[a]) / (arc[b] - arc[a]));
-  };
-  return r;
-}
-runs.splice(1, 0, raceVariant(runs[0]));
+runs.splice(0, 1, ...waltzRoutes(runs[0]));
 for (let [id, pts] of mountain.lifts) {
   for (let i = 1; i < pts.length; i++) {
     let [x, z] = pts[i - 1],
@@ -278,6 +222,21 @@ function terrain(n, scale, far) {
 }
 terrain(320, 60, true);
 const near = terrain(width, step, false);
+// Apply the winter apron only to 4C. Save just the affected vertex colours
+// so switching trails can restore the original terrain without a full copy.
+const apron = [];
+const terrainColors = near.geometry.attributes.color;
+for (let z = -860; z < -480; z += step)
+  for (let x = 100; x < 500; x += step) {
+    const side = 0.85 * (x - 339) + 0.53 * (z + 778);
+    const s = 0.53 * (x - 339) - 0.85 * (z + 778);
+    const edge = Math.min(56 - s, s + 256, side + 14, 98 - 0.19 * s - side);
+    if (edge < -14) continue;
+    const k = (z / step + mid) * stride + x / step + mid;
+    const base = new T.Color().fromBufferAttribute(terrainColors, k);
+    const snow = base.clone().lerp(new T.Color(0xe2eef9), T.MathUtils.smoothstep(edge, -14, 3));
+    apron.push({ k, base, snow });
+  }
 let run,
   decor,
   cabs = [],
@@ -331,8 +290,13 @@ function selectTrack(r) {
   seed = 73;
   decor = group();
   run = r;
+  for (const { k, base, snow } of apron) {
+    const color = run.id === "4C" ? snow : base;
+    terrainColors.setXYZ(k, color.r, color.g, color.b);
+  }
+  terrainColors.needsUpdate = true;
   cabs = [];
-  half = r.id === "4C" ? 23 : r.level === 2 ? 17 : 20;
+  half = r.id === "4C" ? 26 : r.level === 2 ? 17 : 20;
   let attr = near.geometry.attributes.position,
     ar = attr.array;
   ar.set(near.userData.initial);
@@ -361,7 +325,7 @@ function selectTrack(r) {
       let dy =
         (((ar[i] - p.x) * dir.x + (ar[i + 2] - p.z) * dir.z) * dir.y) /
         (1 - dir.y * dir.y);
-      let t = clamp((Math.sqrt(min[k]) - half - 6) / 37, 0, 1);
+      let t = clamp((Math.sqrt(min[k]) - pisteWidth(best[k]) - 6) / 37, 0, 1);
       ar[i + 1] = mix(p.y + dy - 0.32, ar[i + 1], t * t * (3 - 2 * t));
     }
   attr.needsUpdate = true;
@@ -408,19 +372,33 @@ function selectTrack(r) {
     idx = [],
     colors = [],
     cols = 30;
-  for (let j = 0; j <= Math.ceil((run.length + 98) / 2); j++) {
-    let s = j * 2 - 27,
-      { p, right } = frame(s);
+  const rows = Array.from({ length: Math.ceil((run.length + 98) / 2) + 1 },
+    (_, j) => j * 2 - 27);
+  // Mesh vertices pass through the same anchors used by physics and inspection.
+  for (const s of run.controls || []) rows[Math.round((s + 27) / 2)] = s;
+  for (const [j, s] of rows.entries()) {
+    let widthAtRow = pisteWidth(s),
+      { p, right, dir: frameDir } = frame(s);
     for (let i = 0; i <= cols; i++) {
-      let x = ((i - cols * 0.5) * (half + 7)) / 15,
+      let x = ((i - cols * 0.5) * (widthAtRow + 7)) / 15,
         k = j * (cols + 1) + i,
-        edge = clamp((Math.abs(x) - half) / 7, 0, 1);
+        edge = clamp((Math.abs(x) - widthAtRow) / 7, 0, 1);
       let a = p.clone().addScaledVector(right, x);
       a.y += edge * (0.36 + rand() * 0.5) - edge ** 10 * 2.6;
       pos.push(...a.toArray());
       uv.push(x / 7, s / 7);
       let shade = 1 - edge * 0.32 - rand() * 0.025 + Math.sin(x * 1.8) * 0.009;
-      colors.push(shade * 0.92, shade * 0.97, shade);
+      if (run.id === "4C") {
+        // Cool the bank under the trees, leaving a brighter groomed centre.
+        const margin = widthAtRow - Math.abs(x);
+        const stand = 0.5 + 0.25 * Math.sin(s * 0.12) + 0.25 * Math.cos(s * 0.41);
+        const shadeSide = x < 0 ? 1 : 0.45;
+        const blue = (1 - T.MathUtils.smoothstep(margin, -3, 5 + 7 * stand)) *
+          shadeSide * (0.22 + 0.32 * stand);
+        const pitch = -frameDir.y;
+        shade *= 0.92 + pitch * 0.23 - 0.05 * Math.cos(s / 49);
+        colors.push(shade * (0.94 - blue), shade * (0.98 - blue * 0.64), shade * (1.06 - blue * 0.24));
+      } else colors.push(shade * 0.92, shade * 0.97, shade);
       if (i && j)
         idx.push(k - cols - 2, k - cols - 1, k, k - cols - 2, k, k - 1);
     }
@@ -470,7 +448,7 @@ function selectTrack(r) {
   });
   let receiver = mesh(decor, piste.geometry, sm);
   receiver.receiveShadow = true;
-  forest(min, ground);
+  forest(min, ground, best);
   details(ground, min);
   lifts(ground, min);
 }
@@ -499,7 +477,8 @@ function batch(g, m) {
     groups.get(k).push([o.matrix.clone(), new T.Color(col)]);
   };
 }
-function forest(min, ground) {
+function forest(min, ground, best) {
+  const waltz = run.id === "4C";
   let pos = [],
     colors = [];
   for (let k = 0; k < 7; k++) {
@@ -561,7 +540,8 @@ function forest(min, ground) {
       k = index(x, z),
       d = min[k];
     if (
-      d < (half + 3) ** 2 ||
+      d < (waltz ? pisteWidth(best[k]) + 5 : half + 3) ** 2 ||
+      (waltz && waltzClearing(x, z)) ||
       dist[k] < 21 ||
       liftDist[k] < 5 ||
       d > 325 ** 2 ||
@@ -570,10 +550,12 @@ function forest(min, ground) {
       Math.hypot(x - 500, z - 20) < 72
     )
       continue;
+    const stand = waltz && d < 75 ** 2 ? waltzTreeStand(x, z, best[k]) : null;
+    if (stand !== null && rand() > stand) continue;
     let y = ground(x, z) - 1.55,
       h = 5 + rand() * 8,
       rot = rand() * 6;
-    let pine = rand() < 0.54 + 0.31 * Math.sin(x / 46 + z / 35);
+    let pine = rand() < (stand ?? (0.54 + 0.31 * Math.sin(x / 46 + z / 35)));
     trunk(x, y + h * 0.49, z, 0.28, h, 0.28, rot);
     if (pine)
       conifer(
@@ -610,6 +592,7 @@ function forest(min, ground) {
         i = index(x, z);
       if (
         min[i] < 210 ** 2 ||
+        (waltz && waltzClearing(x, z)) ||
         dist[i] < 36 ||
         liftDist[i] < 6 ||
         (z < -810 && z > -1250 && x > 20 && x < 590) ||
@@ -628,6 +611,27 @@ function forest(min, ground) {
         rand() * PI,
         rand() < 0.42 ? 0x3b514f : 0x735f51,
       );
+    }
+  }
+  // Fill the mapped forest belts with low-poly trees. Keep the detailed
+  // near trees and leave both mapped pistes and cable corridors unobstructed.
+  if (waltz) {
+    for (const rows of waltzWoods) {
+      for (let i = 1; i < rows.length; i++) {
+        const [a, left, right] = rows[i - 1], [b, west, east] = rows[i];
+        for (let z = a; z < b; z += 8) {
+          const t = (z - a) / (b - a);
+          for (let u = mix(left, west, t); u < mix(right, east, t); u += 8) {
+            const x = u + rand() * 8, v = z + rand() * 8;
+            const k = index(x, v);
+            if (min[k] < 28 ** 2 || dist[k] < 33 || liftDist[k] < 6 ||
+                waltzClearing(x, v)) continue;
+            const h = 7 + rand() * 7;
+            woods(x, ground(x, v) + h * 0.27, v, h * 0.53, h, h * 0.53,
+              rand() * PI, rand() < 0.75 ? 0x294440 : 0x466059);
+          }
+        }
+      }
     }
   }
   woods();
@@ -687,6 +691,7 @@ function raceCourse() {
 }
 function details(ground, min) {
   if (run.gates) raceCourse();
+  if (run.id === "4C") waltzMarkers();
   let posts = batch(
     new T.CylinderGeometry(0.05, 0.064, 1, 6),
     new T.MeshLambertMaterial({ color: 0xff3910 }),
@@ -694,18 +699,19 @@ function details(ground, min) {
   let netPos = [],
     uv = [],
     idx = [],
-    sign = label(
+    sign = run.id !== "4C" && label(
       run.id + "   " + run.name + "   ↓",
       ["#008669", "#005fae", "#1c2836"][run.level],
     ),
-    flag = label("THAIWOO", "#e53618");
+    flag = run.id !== "4C" && label("THAIWOO", "#e53618");
   for (let side of [-1, 1]) {
-    let x = side * (half - 0.8);
+    const edgeAt = (s) => side * (pisteWidth(s) - 0.8);
     for (let s = -16; s < run.length + 20; s += 5) {
-      let a = point(s, x),
-        b = point(s + 5, x),
+      let a = point(s, edgeAt(s)),
+        b = point(s + 5, edgeAt(s + 5)),
         i = netPos.length / 3;
-      if (s % 100 < 49 || s < 35 || s > run.length - 90) {
+      if (s % 100 < 49 || s < 35 || s > run.length - 90 ||
+          (run.id === "4C" && Math.abs(frame(s + 30).dir.dot(frame(s - 30).right)) > 0.16)) {
         posts(a.x, a.y + 0.61, a.z, 1, 1.65, 1);
         for (let p of [a, b])
           netPos.push(p.x, p.y + 0.12, p.z, p.x, p.y + 1.23, p.z);
@@ -713,6 +719,7 @@ function details(ground, min) {
         uv.push(0, 0, 0, 1, 5, 0, 5, 1);
       }
     }
+    if (run.id === "4C") continue;
     for (let s = side < 0 ? 17 : 65; s < run.length - 35; s += 142) {
       let p = point(s, side * (half - 2)),
         g = group(decor);
@@ -745,15 +752,16 @@ function details(ground, min) {
     geo(netPos, idx, null, uv),
     new T.MeshBasicMaterial({ map, side: T.DoubleSide, alphaTest: 0.13 }),
   );
-  let gate = group(decor),
+  let span = pisteWidth(run.length),
+    gate = group(decor),
     f = frame(run.length);
   gate.position.copy(f.p);
   gate.lookAt(f.p.clone().sub(f.dir).setY(f.p.y));
   for (let side of [-1, 1])
-    box(gate, 0xe43414, side * (half - 0.3), 2.8, 0, 0.55, 6.2, 0.55);
+    box(gate, 0xe43414, side * (span - 0.3), 2.8, 0, 0.55, 6.2, 0.55);
   mesh(
     gate,
-    new T.PlaneGeometry(half * 2 + 1, 1.75),
+    new T.PlaneGeometry(span * 2 + 1, 1.75),
     label(
       "THAIWOO      /      终   点      /      FINISH",
       "#fa3a17",
@@ -798,17 +806,17 @@ function details(ground, min) {
     roofGeo,
     new T.MeshLambertMaterial({ color: 0xffffff, side: T.DoubleSide }),
   );
-  for (let i = 0; i < 110; i++) {
-    let x = i < 80 ? 45 + (i % 10) * 54 + rand() * 19 : 600 + (i % 6) * 45,
-      z =
-        i < 80
-          ? -875 - Math.floor(i / 10) * 47 + rand() * 20
-          : -160 + Math.floor((i - 80) / 6) * 36;
+  const hotels = run.id === "4C" ? waltzHotels : null;
+  for (let i = 0; i < (hotels ? hotels.length : 110); i++) {
+    const [x, z, bearing] = hotels ? hotels[i] : [
+      i < 80 ? 45 + (i % 10) * 54 + rand() * 19 : 600 + (i % 6) * 45,
+      i < 80 ? -875 - Math.floor(i / 10) * 47 + rand() * 20 : -160 + Math.floor((i - 80) / 6) * 36,
+    ];
     if (min[index(x, z)] < 45 ** 2) continue;
-    let y = ground(x, z),
+    const y = ground(x, z),
       h = 11 + rand() * 17,
-      w = 20 + rand() * 16,
-      a = rand() * 0.55;
+      w = hotels ? 32 : 20 + rand() * 16,
+      a = bearing ?? rand() * 0.55;
     walls(x, y + h / 2 - 3, z, w, h + 6, 19, a);
     blocks(x, y + h, z, w + 2, 1.3, 21, a, 0x57433a);
     roofs(x, y + h + 0.6, z, w + 3, 6.1, 22, a, 0xdae5ef);
@@ -839,6 +847,11 @@ function details(ground, min) {
   walls();
   blocks();
   roofs();
+  if (run.id === "4C") {
+    waltzVillage(ground);
+    waltzLiftStations(ground);
+    waltzCarpets(ground);
+  }
 }
 function lifts(ground, min) {
   let towers = batch(
@@ -847,15 +860,20 @@ function lifts(ground, min) {
     ),
     lines = [];
   for (let [id, pts] of mountain.lifts) {
-    let path = pts.map(([x, z]) => new V(x, ground(x, z) + 15, z)),
+    const mapped = run.id === "4C" && id === "4";
+    const spec = waltzMap.lifts[id];
+    let path = mapped ? waltzMap.gondola.map(waltzPoint)
+      : pts.map(([x, z]) => new V(x, ground(x, z) + 15, z)),
       cur = new T.CatmullRomCurve3(path),
       len = cur.getLength(),
-      n = Math.ceil(len / 130),
+      n = mapped ? path.length - 1 : Math.ceil(len / 130),
       cable = [];
     for (let j = 0; j <= n; j++) {
-      let p = cur.getPointAt(j / n);
+      // Keep the mapped 4 line, including its dogleg. Only towers have to
+      // clear the piste. The wire itself can cross it overhead.
+      let p = mapped ? path[j].clone() : cur.getPointAt(j / n);
       p.y = ground(p.x, p.z) + 15;
-      if (j > 0 && j < n && min[index(p.x, p.z)] < (half + 2) ** 2) {
+      if (!mapped && j > 0 && j < n && min[index(p.x, p.z)] < (half + 2) ** 2) {
         for (let off of [0.12, -0.12, 0.23, -0.23, 0.37, -0.37]) {
           let q = cur.getPointAt((j + off) / n);
           if (min[index(q.x, q.z)] > (half + 2) ** 2) {
@@ -865,9 +883,9 @@ function lifts(ground, min) {
           }
         }
       }
-      let v = cur.getTangentAt(j / n),
+      let v = mapped ? cur.getTangent(j / n) : cur.getTangentAt(j / n),
         angle = Math.atan2(v.x, v.z);
-      if (min[index(p.x, p.z)] > (half + 1) ** 2) {
+      if (min[index(p.x, p.z)] > (half + 1) ** 2 && !(mapped && (j === 0 || j === n || (j >= 9 && j <= 11)))) {
         towers(p.x, p.y - 9, p.z, 0.68, 18, 0.68, angle, 0x52606b);
         towers(p.x, p.y - 0.25, p.z, 7, 0.54, 1.2, angle, 0x273948);
         towers(p.x, p.y - 14, p.z, 1.45, 4, 1.45, angle, 0xf04d15);
@@ -893,19 +911,26 @@ function lifts(ground, min) {
             lines.push(...wire.at(-2).toArray(), ...p.toArray());
         }
       }
-      let curve = new T.CatmullRomCurve3(wire),
+      const curve = new T.CatmullRomCurve3(wire);
+      let cabin;
+      if (mapped) cabin = waltzCabin();
+      else if (run.id === "4C" && spec?.type === "chair_lift")
+        cabin = chairlift(spec.seats);
+      else {
         cabin = group(decor);
-      box(cabin, 0xf2380b, 0, -2.75, 0, 2.15, 0.72, 2.15);
-      box(cabin, 0x172b3e, 0, -1.79, 0, 2.2, 1.27, 2.2);
-      box(cabin, 0xe9380b, 0, -1.1, 0, 2.32, 0.23, 2.32);
-      box(cabin, 0x293845, 0, -0.56, 0, 0.1, 1.15, 0.13);
-      for (let u of [-1, 1])
-        box(cabin, 0xd7280b, u * 1.07, -1.8, 0, 0.09, 1.39, 0.08);
+        box(cabin, 0xf2380b, 0, -2.75, 0, 2.15, 0.72, 2.15);
+        box(cabin, 0x172b3e, 0, -1.79, 0, 2.2, 1.27, 2.2);
+        box(cabin, 0xe9380b, 0, -1.1, 0, 2.32, 0.23, 2.32);
+        box(cabin, 0x293845, 0, -0.56, 0, 0.1, 1.15, 0.13);
+        for (let u of [-1, 1])
+          box(cabin, 0xd7280b, u * 1.07, -1.8, 0, 0.09, 1.39, 0.08);
+      }
       for (let j = 0; j < Math.floor(len / 85); j++) {
         let cab = j ? cabin.clone() : cabin;
         decor.add(cab);
         cabs.push({
           o: cab,
+          id,
           curve,
           side,
           len,
@@ -926,6 +951,9 @@ function updateWorld(t) {
   sky.material.uniforms.clock.value = t;
   sun.target.position.copy(rider.position);
   sun.position.copy(rider.position).add(new V(-9, 10, 3.5));
+  for (const o of decor.userData.landmarks || []) {
+    o.visible = o.userData.skyline || o.position.distanceToSquared(cam.position) < 430 ** 2;
+  }
   for (let a of cabs) {
     let u = (10 + a.t + (t * 4.6 * a.side) / a.len) % 1;
     if (u < 0) u += 1;
@@ -934,7 +962,7 @@ function updateWorld(t) {
     if (a.o.visible) {
       a.o.position.copy(p);
       let v = a.curve.getTangentAt(u);
-      a.o.rotation.y = Math.atan2(v.x, v.z);
+      a.o.rotation.y = Math.atan2(v.x, v.z) + (a.side < 0 ? PI : 0);
     }
   }
 }

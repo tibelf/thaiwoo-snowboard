@@ -45,6 +45,8 @@ function choice(r) {
 function reset() {
   g = {
     passed: 0,
+    splitTimes: [],
+    splitUntil: 0,
     next: 0,
     s: 0,
     x: 0,
@@ -74,21 +76,149 @@ function reset() {
   };
   keys = {};
   $("trick").style.opacity = 0;
+  $("split").hidden = true;
   trailCount = 0;
   trail.geometry.setDrawRange(0, 0);
   flakes.forEach((p) => (p.life = 0));
   $("hint").style.opacity = 1;
 }
+function displayWaltz() {
+  $("cruise").setAttribute("aria-pressed", String(!run.gates));
+  $("slalom").setAttribute("aria-pressed", String(!!run.gates));
+  $("stats").innerHTML = [
+    ["难度", levels[run.level]], ["长度", Math.round(run.length) + " m"], ["落差", run.drop + " m"],
+  ].map(([key, value]) => '<div><small>' + key + '</small>' + value + '</div>').join("");
+  const canvas = $("profile"), c = canvas.getContext("2d");
+  const { width: w, height: h } = canvas;
+  const y0 = run.at(0).y, y1 = run.at(run.length).y;
+  const X = s => 6 + s / run.length * (w - 12);
+  const Y = s => 10 + (y0 - run.at(s).y) / (y0 - y1) * (h - 20);
+  c.clearRect(0, 0, w, h);
+  c.beginPath();
+  for (let i = 0; i <= 180; i++) {
+    const s = i * run.length / 180;
+    c.lineTo(X(s), Y(s));
+  }
+  c.strokeStyle = "#95e6ff";
+  c.lineWidth = 3;
+  c.stroke();
+  c.lineTo(X(run.length), h);
+  c.lineTo(X(0), h);
+  const shade = c.createLinearGradient(0, 0, 0, h);
+  shade.addColorStop(0, "#59ccff77");
+  shade.addColorStop(1, "#59ccff05");
+  c.fillStyle = shade;
+  c.fill();
+  c.fillStyle = "white";
+  for (const s of [...(run.splits?.map(split => split.s) || [0]), run.length]) {
+    c.beginPath();
+    c.arc(X(s), Y(s), 6, 0, PI * 2);
+    c.fill();
+  }
+  c.font = "bold 26px Arial";
+  c.textAlign = "left";
+  c.fillText(Math.round(1600 + y0) + " m", 4, h - 8);
+  c.textAlign = "right";
+  c.fillText(Math.round(1600 + y1) + " m", w - 4, h - 23);
+}
 function choose(i) {
   route = (i + runs.length) % runs.length;
   if (run !== runs[route]) selectTrack(runs[route]);
+  $("inspect").hidden = run.id !== "4C";
+  $("featured").hidden = run.id !== "4C";
+  $("standard").hidden = run.id === "4C";
+  if (run.id === "4C") displayWaltz();
   $("race").hidden = !run.gates;
+  $("progress").replaceChildren(document.createElement("div"));
+  for (const { s } of run.splits?.slice(1) || []) {
+    const mark = document.createElement("i");
+    mark.style.left = (100 * s / run.length) + "%";
+    $("progress").append(mark);
+  }
   $("scorebox").firstChild.textContent = run.gates ? "赛段得分" : "动作得分";
   $("choice").innerHTML = choice(run);
   $("track").innerHTML = nameOf(run);
   reset();
   drawMap();
 }
+// Inspect the 17 published coordinates from eye height without progressing a run.
+let stationIndex = 0, uphill = false, previousRoute;
+let imagery, showPhoto = false;
+function refreshReference() {
+  if ($("satellite").disabled) return drawReference($("plan"), stationIndex, uphill);
+  $("source").textContent = showPhoto ? "© Esri World Imagery" : "沿线俯视图";
+  $("satellite").textContent = showPhoto ? "隐藏影像" : imagery ? "显示影像" : "加载卫星图";
+  drawReference($("plan"), stationIndex, uphill, showPhoto && imagery);
+}
+$("satellite").onclick = async () => {
+  if (!imagery) {
+    $("satellite").disabled = true;
+    $("satellite").textContent = "加载中…";
+    for (const url of [".terrain/satellite.webp", referenceURL]) {
+      const image = new Image();
+      image.referrerPolicy = "no-referrer";
+      image.src = url;
+      try {
+        await image.decode();
+      } catch {
+        continue;
+      }
+      if (image.naturalWidth === 4096 && image.naturalHeight === 4096) {
+        imagery = image;
+        break;
+      }
+    }
+    $("satellite").disabled = false;
+    if (!imagery) {
+      $("source").textContent = "影像未加载 · 离线示意图";
+      $("satellite").textContent = "重试";
+      return;
+    }
+  }
+  showPhoto = !showPhoto;
+  refreshReference();
+};
+function inspectPoint(i) {
+  const pts = waltzMap.points;
+  stationIndex = clamp(i, 0, pts.length - 1);
+  const [lon, lat, height] = pts[stationIndex];
+  const s = run.controls[stationIndex];
+  const part = run.splits.filter(split => split.s <= s).at(-1);
+  refreshReference();
+  $("pointNumber").value = stationIndex + 1;
+  $("prevPoint").disabled = !stationIndex;
+  $("nextPoint").disabled = stationIndex === pts.length - 1;
+  $("reverse").textContent = uphill ? "看下坡" : "看上坡";
+  $("readout").innerHTML =
+    '<strong>4C　' + part.name + '</strong><b>' + (stationIndex + 1) +
+    ' / ' + pts.length + '</b><div>里程 ' + Math.round(s) + ' m　海拔 ' +
+    height.toFixed(1) + ' m</div><div>' + lat.toFixed(6) + '° N　' +
+    lon.toFixed(6) + '° E</div><small>地图点 · 模拟视景　© OpenStreetMap 贡献者</small>';
+  $("mapLink").href = "https://www.openstreetmap.org/?mlat=" + lat +
+    "&mlon=" + lon + "#map=18/" + lat + "/" + lon;
+}
+$("inspect").onclick = () => {
+  previousRoute = route;
+  if (route !== 0) choose(0);
+  state = "survey";
+  document.body.classList.add("survey");
+  $("survey").hidden = false;
+  uphill = false;
+  inspectPoint(0);
+};
+$("prevPoint").onclick = () => inspectPoint(stationIndex - 1);
+$("nextPoint").onclick = () => inspectPoint(stationIndex + 1);
+$("pointNumber").oninput = e => inspectPoint(+e.target.value - 1);
+$("reverse").onclick = () => {
+  uphill = !uphill;
+  inspectPoint(stationIndex);
+};
+$("leaveSurvey").onclick = () => {
+  document.body.classList.remove("survey");
+  $("survey").hidden = true;
+  choose(previousRoute);
+  home();
+};
 function home() {
   state = "home";
   document.body.classList.remove("play");
@@ -197,7 +327,7 @@ function pick() {
 }
 function finish() {
   state = "finish";
-  let id = "tw-score-" + run.id + run.length,
+  let id = "tw-score-" + run.id + Math.round(run.length),
     record = g.score;
   try {
     record = Math.max(g.score, Number(localStorage.getItem(id)) || 0);
@@ -211,10 +341,16 @@ function finish() {
       (g.passed === run.gates.length ? "　全门通过！" : "") +
       "</p>"
     : "";
+  const splits = run.splits ? '<div class="results">' + run.splits.map(({name, s}, i) => {
+    const length = (run.splits[i + 1]?.s || run.length) - s;
+    const duration = (g.splitTimes[i] ?? g.t) - (g.splitTimes[i - 1] || 0);
+    return "<div><span>" + name + "</span><span>" + Math.round(length) +
+      " m</span><b>" + timeStr(duration) + "</b></div>";
+  }).join("") + "</div>" : "";
   show(
     "抵达终点",
     choice(run) +
-      gateStats +
+      gateStats + splits +
       "<p>用时 " +
       timeStr(g.t) +
       "　 最高速度 " +
@@ -233,11 +369,14 @@ $("guide").onclick = help;
 $("pause").onclick = menu;
 $("start").onclick = start;
 $("close").onclick = hide;
-$("choose").onclick = pick;
+$("choose").onclick = $("standardChoice").onclick = pick;
+$("tips").onclick = help;
+$("cruise").onclick = () => choose(0);
+$("slalom").onclick = () => choose(1);
 $("info").onclick = () =>
   show(
     "地形与还原范围",
-    '<p>张家口崇礼 · 太舞滑雪场。场景按米建模，采用当地约 29 米网格的高程采样与公开雪道、索道折线。路线经平滑和压雪面处理，按三维中心线估算长度。</p><p>4C 全程含山顶至山脚的连接段。另设华尔兹赛段，按官方公布的 1123 米、出发海拔 1995 米和终点海拔 1665 米拟合，未取得实测赛门坐标。道宽、积雪、树木、设施、终点及建筑为模拟。此版本为游戏场景，未达到全场测绘级 1∶1 精度，仅供游戏使用。</p><p><a target="_blank" href="https://www.thaiwoo.com/p/huaxueditu2018">太舞雪场地图</a>　<a target="_blank" href="https://www.ridgetide.cn/maps/taiwu/">山脊浪尖</a>　<a target="_blank" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors · ODbL</a>　<a target="_blank" href="https://registry.opendata.aws/terrain-tiles/">SRTM / AWS Terrain Tiles</a></p>',
+    '<p>张家口崇礼 · 太舞滑雪场。场景按米建模，采用当地约 29 米网格的高程采样与公开雪道、索道折线。路线经平滑和压雪面处理，按三维中心线估算长度。</p><p>4C 取自 OpenSkiStats 收录的华尔兹 17 个地图点。点间坡形结合高程网格插值，游戏按坡形分为五段计时。全程和旗门赛沿同一条平面路线滑行。比赛模式单独调整坡度，拟合 1123 米赛程与 1995 至 1665 米的海拔范围。赛段位置和旗门为估算。</p><p>按 V 可逐点查看路线，点「加载卫星图」查看 Esri World Imagery。影像用于对照林线和建筑分布，拍摄日期不详。道宽、雪面、植被和建筑细节为模拟，未经现场测绘，无法确认实景 1∶1 还原。</p><p><a target="_blank" href="https://www.thaiwoo.com/p/huaxueditu2018">太舞雪场地图</a>　<a target="_blank" href="https://www.openstreetmap.org/way/738105357">4C 地图轨迹</a>　<a target="_blank" href="https://github.com/dhimmel/openskistats">OpenSkiStats / OpenSkiMap</a>　<a target="_blank" href="https://www.ridgetide.cn/maps/taiwu/">山脊浪尖</a>　<a target="_blank" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors · ODbL</a>　<a target="_blank" href="https://registry.opendata.aws/terrain-tiles/">SRTM / AWS Terrain Tiles</a></p>',
     "info",
   );
 function unlock() {
@@ -327,6 +466,13 @@ window.onkeydown = (e) => {
     e.preventDefault();
   if (e.repeat) return;
   if (k === "KeyM") return toggle();
+  if (state === "survey") {
+    if (k === "Escape" || k === "KeyV") $("leaveSurvey").click();
+    if (k === "ArrowLeft" || k === "ArrowRight")
+      inspectPoint(stationIndex + (k === "ArrowRight" ? 1 : -1));
+    if (k === "Space" || k === "ArrowUp" || k === "ArrowDown") $("reverse").click();
+    return;
+  }
   if (k === "Escape") {
     if (modal && state !== "finish") hide();
     else if (state === "playing") menu();
@@ -343,6 +489,7 @@ window.onkeydown = (e) => {
     return;
   }
   if (state === "home") {
+    if (k === "KeyV" && run.id === "4C") $("inspect").click();
     if (k === "Enter" || k === "Space") start();
     if (k === "ArrowLeft" || k === "ArrowRight")
       choose(route + (k === "ArrowLeft" ? -1 : 1));
@@ -434,8 +581,9 @@ function physics(dt) {
     }
   }
   g.x += g.dx * dt;
-  if (Math.abs(g.x) > half - 3.4) {
-    g.x = clamp(g.x, 3.4 - half, half - 3.4);
+  const limit = pisteWidth(g.s) - 3.4;
+  if (Math.abs(g.x) > limit) {
+    g.x = clamp(g.x, -limit, limit);
     g.dx = 0;
     g.v = Math.max(0, g.v - dt * 10);
     if (g.t > g.edge) {
@@ -448,6 +596,13 @@ function physics(dt) {
     run.length,
     g.s + dt * Math.sqrt(Math.max(0, g.v * g.v - 0.8 * g.dx * g.dx)),
   );
+  const split = run.splits?.[g.splitTimes.length + 1];
+  if (split && g.s >= split.s) {
+    const duration = g.t - (g.splitTimes.at(-1) || 0);
+    g.splitTimes.push(g.t);
+    $("split").textContent = split.name + "　/　上段 " + timeStr(duration);
+    g.splitUntil = g.t + 3;
+  }
   let gate = run.gates?.[g.next];
   if (gate && g.s >= gate.s) {
     g.next++;
@@ -566,6 +721,26 @@ function drawMap() {
   c.strokeStyle = "white";
   c.lineWidth = 7;
   c.stroke();
+  if (run.splits) {
+    const current = run.at(g.s);
+    c.beginPath();
+    for (let p of pts) {
+      c.lineTo(X(p), Z(p));
+      if (p.y < current.y) break;
+    }
+    c.strokeStyle = "#ff602e";
+    c.stroke();
+    c.fillStyle = "#133856";
+    c.strokeStyle = "white";
+    c.lineWidth = 3;
+    for (const { s } of run.splits) {
+      const p = run.at(s);
+      c.beginPath();
+      c.arc(X(p), Z(p), 7, 0, 2 * PI);
+      c.fill();
+      c.stroke();
+    }
+  }
   let a = run.at(g.s);
   c.beginPath();
   c.arc(X(a), Z(a), 12, 0, PI * 2);
@@ -576,6 +751,14 @@ function drawMap() {
 }
 function hud() {
   let q = g.s / run.length;
+  if (run.splits) {
+    const part = g.splitTimes.length;
+    if (g.part !== part) {
+      g.part = part;
+      $("track").innerHTML = nameOf({ ...run, name: "华尔兹 · " + run.splits[part].name });
+    }
+    $("split").hidden = g.t >= g.splitUntil;
+  }
   if (run.gates) {
     const gate = run.gates[g.next],
       delta = gate ? gate.x - g.x : 0;
@@ -600,7 +783,7 @@ function hud() {
     "海拔 " +
     Math.round(1600 + run.at(g.s).y) +
     " m　/　剩余 " +
-    Math.ceil(run.length - g.s) +
+    Math.round(run.length - g.s) +
     " m";
   $("speed").textContent = Math.round(g.v * 3.6);
   $("power").style.width = (keys.Space ? g.charge : g.v / 27) * 100 + "%";
@@ -638,8 +821,23 @@ function hud() {
   }
 }
 function draw(dt) {
+  rider.visible = shadow.visible = state !== "survey";
+  if (state === "survey") {
+    powder.visible = trail.visible = false;
+    const { p, dir } = frame(run.controls[stationIndex]);
+    rider.position.copy(p);
+    cam.clearViewOffset();
+    cam.fov = 67;
+    cam.position.copy(p);
+    cam.position.y += 1.65;
+    cam.lookAt(cam.position.clone().addScaledVector(dir, uphill ? -1 : 1));
+    cam.updateProjectionMatrix();
+    updateWorld(elapsed);
+    renderer.render(scene, cam);
+    return;
+  }
   let menu = state === "home",
-    s = menu ? 5 : g.s,
+    s = menu ? (run.id === "4C" ? 43 : 5) : g.s,
     f = frame(s);
   f.p.addScaledVector(f.right, g.x);
   let k = 1 - g.butter / 0.82,
@@ -697,6 +895,12 @@ function draw(dt) {
       .addScaledVector(f.right, -g.lean * 0.49);
     cam.position.y += ht + g.air * 0.38;
     target.addScaledVector(f.dir, 2.3).addScaledVector(f.right, g.lean * 0.54);
+    if (run.id === "4C") {
+      // Look into the next bend without changing the rider's board orientation.
+      const ahead = frame(s + Math.min(g.v * 0.9, 18)).dir;
+      target.addScaledVector(f.right, 1.9 * ahead.dot(f.right));
+      target.y += 1.1 * (ahead.y - f.dir.y);
+    }
     target.y += 1.12 + g.air * 0.6;
     if (!modal) effects(dt, f);
     hud();
