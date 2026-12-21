@@ -1,0 +1,12 @@
+{
+  "name": "thaiwoo-snowboard",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "test": "node verify.cjs",
+    "build": "python3 build.py"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

@@ -1,0 +1,24 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>太舞 · 单板滑雪 | THAIWOO SNOWBOARD</title>
+<link rel="stylesheet" href="style.css"></head><body>
+<canvas id="view"></canvas><div id="shade"></div>
+<header><div class="logo"><svg viewBox="0 0 65 40" width="55" fill="currentColor"><path d="M0 36 24 3h8L8 36zm14 0L39 3h6L65 36H39l-7-11 5-7 7 11h8L41 12 23 36z"/></svg><div>THAIWOO<small>SNOWBOARD</small></div></div>
+<div id="track"></div><div class="tools">
+<button id="audio" aria-label="开关音效" title="音效 M"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path id="waves" d="M16 9q3 3 0 6M19 6q6 6 0 12"/><path id="mute" d="M16 9l6 6m0-6-6 6"/></svg></button>
+<button id="guide" title="按键说明 H" aria-label="按键说明"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.2M10 9h.2M14 9h.2M18 9h.2M6 12h.2M10 12h.2M14 12h.2M18 12h.2M8 15.5h8"/></svg></button>
+<button id="pause" title="暂停 Esc" aria-label="暂停"><svg viewBox="0 0 24 24"><path stroke-width="4" d="M8 5v14M16 5v14"/></svg></button></div></header>
+<main id="home">
+<div class="loc"><i></i>张家口　/　崇礼</div>
+<h1>太舞滑雪</h1><div class="en">THAIWOO <b>/</b> SNOWBOARD</div>
+<button id="choose"><div id="choice"></div><div class="switch">切换雪道 <span>›</span></div></button>
+<button class="primary" id="start">开始滑行 <span>ENTER ↵</span></button>
+<div class="tip"><kbd>←</kbd> <kbd>→</kbd> 切换雪道　 <kbd>H</kbd> 操作指南</div>
+</main>
+<footer><button id="info">ⓘ　地形数据与还原说明</button><span>40°53′ N　115°26′ E</span></footer>
+<div id="hud"><div id="progress"><div></div></div><div id="meters"></div>
+<div id="race" hidden></div><div id="speedbox"><div id="action"></div><strong id="speed">0</strong> KM/H<div class="bar"><i id="power"></i></div></div>
+<div id="scorebox"><small>动作得分</small><strong id="score">0</strong><div id="time"></div></div>
+<div id="hint"><kbd>A</kbd> <kbd>D</kbd> 转向　<kbd>W</kbd> 加速　<kbd>S</kbd> 推坡　<kbd>Q</kbd> <kbd>E</kbd> 平花　<kbd>空格</kbd> 起跳</div>
+<div id="trick"></div><canvas id="map" width="300" height="360"></canvas></div>
+<div id="overlay" hidden><section><button id="close" aria-label="关闭">×</button><div id="content"></div></section></div>
+<script src="three.min.js"></script><script src="mountain.js"></script><script src="world.js"></script><script src="rider.js"></script><script src="game.js"></script>
+</body></html>
