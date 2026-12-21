@@ -613,7 +613,7 @@ function physics(dt) {
   }
   if (g.s >= run.length) finish();
 }
-const flakes = Array.from({ length: 180 }, () => ({
+const flakes = Array.from({ length: 530 }, () => ({
     p: new V(),
     v: new V(),
     life: 0,
@@ -621,6 +621,8 @@ const flakes = Array.from({ length: 180 }, () => ({
   particles = new T.BufferGeometry(),
   spray = new Float32Array(flakes.length * 3);
 particles.setAttribute("position", new T.BufferAttribute(spray, 3));
+const plume = new T.BufferAttribute(new Float32Array(flakes.length*2),2);
+particles.setAttribute("plume",plume);
 let powder = new T.Points(
   particles,
   new T.PointsMaterial({
@@ -639,6 +641,13 @@ let powder = new T.Points(
     depthWrite: false,
   }),
 );
+// Each ejection has a core of sharp grains and an expanding mist.
+powder.material.onBeforeCompile = shader => {
+  shader.vertexShader = "attribute vec2 plume; varying float alpha;\n" + shader.vertexShader
+    .replace("gl_PointSize = size;", "gl_PointSize = size * plume.x; alpha = plume.y;");
+  shader.fragmentShader = "varying float alpha;\n" + shader.fragmentShader
+    .replace("#include <opaque_fragment>", "diffuseColor.a *= alpha;\n#include <opaque_fragment>");
+};
 powder.frustumCulled = false;
 scene.add(powder);
 let trailCount = 0,
@@ -649,45 +658,65 @@ let trail = mesh(
   scene,
   tg,
   new T.MeshBasicMaterial({
-    color: 0x87a8c9,
+    map: canvasTex(128,256,(c,w,h)=>{
+      const g=c.createLinearGradient(0,0,w,0);
+      for(const [x,color] of [[0,"#ffffff00"],[.07,"#fafdffca"],[.14,"#6386aedd"],
+        [.37,"#99b1c873"],[.74,"#a6bed68a"],[.90,"#6b8badb5"],[.96,"#ffffffd0"],[1,"#ffffff00"]])
+        g.addColorStop(x,color);
+      c.fillStyle=g;
+      c.fillRect(0,0,w,h);
+      c.fillStyle="#ffffff82";
+      for(let i=0;i<200;i++) c.fillRect((i*71)%128,(i*31)%256,i%3+1,3+i%12);
+    }),
     transparent: true,
-    opacity: 0.35,
+    opacity: 0.42,
     side: T.DoubleSide,
     depthWrite: false,
   }),
 );
+const trackUv = new Float32Array(600*12);
+for (let k=0;k<600;k++){
+  const v=k%10/10, w=v+.1;
+  trackUv.set([0,v,1,v,0,w,0,w,1,v,1,w],k*12);
+}
+tg.setAttribute("uv",new T.BufferAttribute(trackUv,2));
 trail.frustumCulled = false;
 function effects(dt, f) {
-  let n = g.air
-    ? 0
-    : Math.floor(g.v * dt * (4 + 26 * (g.brake + Math.abs(g.lean) + g.land)));
+  const edge = Math.min(1.25,g.brake+Math.abs(g.lean)+g.land);
+  let n = g.air ? 0 : Math.floor(g.v * dt * (7 + 86 * edge));
   flakes.forEach((o, i) => {
     if (o.life <= 0 && n-- > 0) {
-      o.life = 0.12 + rand() * 0.3;
+      o.life = o.duration = .18+rand()*.31;
+      o.size = i%3 ? .16+.57*rand() : 1.4+rand()*2.8;
+      const speed = Math.min(1,g.v/13)*(.22+edge*.78);
+      const side = (rand()-.5)*2;
       o.p
         .copy(f.p)
         .addScaledVector(f.up, 0.08)
-        .addScaledVector(f.right, (rand() - 0.5) * (0.25 + g.brake));
+        .addScaledVector(f.right, side * (.14+.54*g.brake))
+        .addScaledVector(f.dir, -.49*(1-g.brake));
       o.v
         .copy(f.up)
-        .multiplyScalar(rand() * 3)
-        .addScaledVector(f.dir, -rand() * 3)
-        .addScaledVector(f.right, (rand() - 0.5) * 4 - 3 * g.lean);
+        .multiplyScalar((.37+rand()*3.1)*speed)
+        .addScaledVector(f.dir, g.v*(.22+.46*rand()))
+        .addScaledVector(f.right, side*4.2*speed - 4*g.lean);
     }
     if (o.life > 0) {
       o.p.addScaledVector(o.v, dt);
-      o.v.y -= dt * 8;
+      o.v.y -= dt * 9.81;
+      const t = o.life/o.duration;
+      plume.setXY(i, o.size*(o.size>1 ? 1.8-t : 1),t*(o.size>1?.32:1));
       o.life -= dt;
       o.p.toArray(spray, i * 3);
     } else spray[i * 3 + 1] = -1500;
   });
-  particles.attributes.position.needsUpdate = true;
+  particles.attributes.position.needsUpdate = plume.needsUpdate = true;
   if (g.air) {
     g.prev = null;
     return;
   }
   if (!g.prev || g.prev.p.distanceTo(f.p) > 0.12) {
-    let w = 0.059 + 0.37 * g.brake + 0.11 * Math.abs(g.lean),
+    let w = (.112 + .53*g.brake - .05*Math.abs(g.lean))*(1+.07*Math.sin(g.s*6)),
       a = f.p.clone().addScaledVector(f.up, 0.028),
       l = a.clone().addScaledVector(f.right, -w),
       r = a.clone().addScaledVector(f.right, w);
@@ -867,7 +896,7 @@ function draw(dt) {
       : 0.18 +
           g.charge * 0.65 +
           (keys.KeyW || keys.ArrowUp ? 0.25 : 0) +
-          g.land * 0.61,
+          g.land * 0.61 + g.brake*.23 + Math.abs(g.lean)*.16,
     press,
     g.air,
     g.grab,

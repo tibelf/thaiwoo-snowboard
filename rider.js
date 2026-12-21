@@ -16,10 +16,7 @@ function section(parent, material, profile, wrinkle = 0, count = 48) {
       const drape = Math.sin(5*a + t*6) * 0.46 + Math.cos(9*a - t*4) * 0.27 +
         Math.sin(27*t + 4*z + Math.sin(3*a)) * (0.35 + 0.24*x);
       const r = 1 + wrinkle * drape;
-      // Raise the front of a long jacket over the flexed thighs.
-      const hem = parent===body && bottom<-.12 && height>.6 ?
-        .122*Math.max(0,-x)**.4*(1-t)**5 : 0;
-      pos.push(cx + x*rx*r, y + hem + wrinkle * (0.15*Math.sin(a*3 + 2*t) + 0.12*z), z*rz*r);
+      pos.push(cx + x*rx*r, y + wrinkle * (0.15*Math.sin(a*3 + 2*t) + 0.12*z), z*rz*r);
       uv.push(i/count, t);
       const ao = 1 - wrinkle * (1.7 - drape * 2 + 3 * t ** 5);
       colors.push(ao, ao, ao);
@@ -61,10 +58,24 @@ function textile(paint) {
     c.putImageData(pixels,0,0);
   });
   map.anisotropy = 4;
-  return new T.MeshStandardMaterial({map, roughness:0.85, vertexColors:true});
+  // Woven ripstop and reflective tapes have different specular response.
+  const weave = canvasTex(512,256,(c,w,h)=>{
+    const im = c.createImageData(w,h);
+    const paint = map.image.getContext("2d").getImageData(0,0,1024,512).data;
+    for(let i=0;i<w*h;i++){
+      const x=i%w,y=Math.floor(i/w),tone=paint[8*(x+y*1024)];
+      const seam=x%11===0 || y%12===0;
+      const v = (seam?-.15:0)+.22*Math.sin(1.6*(x-y))+.54*rand();
+      im.data.set([85+v*126,(tone<50?137:186)+v*63,140,255],4*i);
+    }
+    c.putImageData(im,0,0);
+  });
+  weave.colorSpace = T.NoColorSpace;
+  return new T.MeshStandardMaterial({map, roughness:1, roughnessMap:weave,
+    bumpMap:weave, bumpScale:.00055, vertexColors:true});
 }
 const jacketMat = textile((c,w,h)=>{
-  c.fillStyle="#f35715";
+  c.fillStyle="#e54b0a";
   c.fillRect(0,0,w,h);
   c.fillStyle="#232c34";
   c.beginPath();
@@ -85,33 +96,66 @@ const jacketMat = textile((c,w,h)=>{
   stroke(c,"#82746c",2,[512,0],[512,499]);
   stroke(c,"#452319",9,[448,152],[448,226]);
   stroke(c,"#dad7ce",3,[448,154],[448,174]);
+  for(let y=20;y<488;y+=5) {
+    c.fillStyle="#94999a";
+    c.fillRect(510,y,4,2);
+  }
+  c.fillStyle="#121b27";
+  c.fillRect(505,118,14,28);
+  c.fillStyle="#df6131";
+  c.fillRect(510,130,4,18);
   emblem(c,585,180,52);
-  for(let x of [0,w]) emblem(c,x,264,121);
+  c.fillStyle="#ffead8";
+  c.font="bold 10px Arial";
+  c.fillText("THAIWOO",563,204);
+  for(const x of [0,w]){
+    c.fillStyle="#283441";
+    c.fillRect(x-95,124,190,12);
+    c.fillStyle="#ece7ce";
+    c.fillRect(x-95,142,190,4);
+  }
+  c.save();
+  c.translate(0,252);
+  c.rotate(-.065);
+  c.font="italic 900 25px Arial";
+  c.fillStyle="#fff3df";
+  c.fillText("4C",19,6);
+  c.fillStyle="#272b32";
+  c.fillRect(18,13,40,4);
+  c.restore();
 });
-section(body,jacketMat,[
-  [-.127,.105,.18],[-.122,.194,.25,-.016],[-.108,.197,.253,-.016],[-.08,.191,.246,-.015],
-  [-.047,.185,.245,-.01],[-.017,.185,.242],[.013,.17,.233],[.041,.18,.241],
-  [.086,.174,.235],[.129,.164,.227],[.174,.16,.22],[.23,.164,.223],
-  [.301,.172,.229],[.35,.172,.239],[.4,.169,.25],[.445,.151,.244],
-  [.483,.141,.215],[.521,.112,.137],[.531,.068,.079]
-],.055,64);
-section(body,graphite,[[-.179,.05,.12],[-.126,.143,.201],[-.04,.158,.207],[.05,.129,.19]],.04);
+mesh(body,outerwear.Parka,jacketMat);
+section(body,graphite,[[-.169,.05,.12],[-.126,.143,.201],[-.04,.158,.207],[.05,.129,.19]],.04);
 // Folded hood, wind collar and neck gaiter.
 const hood = group(body);
 hood.position.set(.128,.405,0);
 hood.rotation.z=-.37;
-section(hood,0xe7490b,[[-.079,.032,.045],[-.044,.087,.14],[.004,.112,.188],
+section(hood,0xdc4207,[[-.079,.032,.045],[-.044,.087,.14],[.004,.112,.188],
   [.04,.121,.195],[.076,.119,.186],[.092,.126,.192],[.117,.104,.17],[.12,.055,.091]],.08);
-section(body,graphite,[[.434,.157,.151,-.025],[.476,.168,.163,-.025],[.49,.163,.161,-.028],
-  [.515,.161,.155,-.027],[.576,.149,.14,-.023],[.584,.145,.14,-.022],[.586,.098,.09]],.025);
+const collar = textile((c,w,h)=>{
+  c.fillStyle="#232c37"; c.fillRect(0,0,w,h);
+  c.fillStyle="#121a22"; c.fillRect(0,22,w,23); c.fillRect(495,0,34,h);
+  c.fillStyle="#63707b"; c.fillRect(0,49,w,8);
+  for(let y=25;y<h;y+=16) c.fillRect(507,y,10,4);
+  for(const x of [365,659]) {
+    c.fillStyle="#0d151f"; c.fillRect(x-24,166,48,57);
+    c.fillStyle="#ef5414"; c.fillRect(x-14,184,28,14);
+  }
+});
+section(body,collar,[[.434,.157,.151,-.025],[.476,.168,.163,-.025],[.49,.163,.161,-.028],
+  [.515,.161,.155,-.027],[.542,.156,.149,-.024],[.548,.16,.15,-.024],
+  [.557,.16,.15,-.023],[.562,.112,.113]],.045);
+piping(body,0x141f28,.006,[[-.185,.541,0],[-.195,.51,.01],[-.21,.47,.014]]);
+box(body,0xee6622,-.21,.476,.014,.012,.029,.013).rotation.z=-.24;
 section(body,0x10161d,[[.47,.096,.1],[.61,.088,.089,-.035],[.68,.095,.085,-.025]]);
-head.position.set(-.073,.535,0);
+head.position.set(-.078,.548,0);
 section(head,0x1c232d,[[-.036,.056,.057,-.044],[-.009,.10,.087,-.035],
   [.031,.111,.098,-.027],[.096,.124,.108,-.012],[.168,.102,.096]],.02);
-section(head,finishMaterial(0x262e37,.44),[[.062,.114,.117,.022],[.09,.135,.132,.013],
+section(head,finishMaterial(0x2d353d,.34,.19),[[.062,.114,.117,.022],[.09,.135,.132,.013],
   [.136,.144,.136,.007],[.174,.141,.135,.01],[.207,.128,.122,.011],[.238,.101,.101,.014],
   [.258,.065,.068,.011],[.267,.036,.039,.01],[.27,0,0,.01]],0,64);
 section(head,0x0c1119,[[.134,.145,.133],[.142,.154,.136,-.006],[.15,.145,.136]]);
+head.scale.setScalar(.966);
 const strap = textile((c,w,h)=>{
   c.fillStyle="#0d131c";c.fillRect(0,0,w,h);
   c.fillStyle="#343b42";c.fillRect(0,22,w,16);c.fillRect(0,h-44,w,16);
@@ -122,8 +166,9 @@ section(head,strap,[[.083,.147,.137,.008],[.089,.149,.14,.008],[.127,.149,.14,.0
 for (const s of [-1,1]){
   ball(head,bootBlack,.02,.048,s*.114,.06,.075,.025);
   for (let j=0;j<3;j++) {
-
-    piping(head,0x0e161e,.004,[[.01,.235-j*.011,s*(.081+j*.014)],[-.038,.229-j*.012,s*(.078+j*.013)],[-.069,.211-j*.011,s*(.071+j*.012)]]);
+    const z=s*(.039+j*.024);
+    const shellY=(x)=>.142+.131*Math.sqrt(1-((x-.01)/.146)**2-(z/.136)**2);
+    piping(head,0x090f14,.006,[-.09,-.074,-.051,-.02].map(x=>[x,shellY(x)-.008,z]));
   }
   piping(head,0x0f1318,.009,[[.055,.095,.13*s],[.026,.004,.118*s],[-.046,-.019,.083*s]]);
 }
@@ -149,15 +194,17 @@ visor(1.034,new T.ShaderMaterial({
   vertexShader:`varying vec3 n,p;
   void main(){n=mat3(modelMatrix)*normal;p=(modelMatrix*vec4(position,1.)).xyz;
   gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
+  uniforms:{panorama:{value:skyline}},
   fragmentShader:`varying vec3 n,p;
+  uniform sampler2D panorama;
   void main(){
     vec3 r=reflect(normalize(p-cameraPosition),normalize(n));
-    float a=atan(r.x,r.z), h=r.y;
-    float m=.04*sin(15.*a)+.02*sin(37.*a)+.007*sin(104.*a);
-    vec3 c=mix(vec3(.50,.93,1.),vec3(.025,.12,.45),smoothstep(0.,.72,h));
-    if(h<m) c=mix(vec3(.045,.09,.19),vec3(.04,.59,.82),smoothstep(.03,.75,m-h));
-    if(h<m && h>m-.018-.022*sin(19.*a)) c=vec3(.06,.32,.56);
-    c+=vec3(.94)*pow(max(0.,dot(r,normalize(vec3(-.9,1.,.35)))),180.);
+    vec2 uv=vec2(.5+atan(r.z,r.x)*.15915494,.5+asin(clamp(r.y,-1.,1.))*.31830989);
+    vec3 radiance=texture2D(panorama,uv).rgb;
+    float fresnel=pow(1.-abs(dot(normalize(n),normalize(p-cameraPosition))),2.);
+    vec3 coating=mix(vec3(.035,.58,.96),vec3(.50,.12,.68),fresnel);
+    vec3 c=.043+pow(1.-exp(-radiance*coating*2.05),vec3(.68));
+    c+=.12*fresnel+.38*pow(max(0.,dot(r,normalize(vec3(-.7,.44,.46)))),80.);
     gl_FragColor=vec4(c,1.);}`
 }));
 function deck(offset, col) {
@@ -198,12 +245,12 @@ board.material.map = canvasTex(256, 1024, (c, w, h) => {
   }
 });
 const pants = textile((c,w,h)=>{
-  c.fillStyle="#374252";c.fillRect(0,0,w,h);
+  c.fillStyle="#344352";c.fillRect(0,0,w,h);
   c.fillStyle="#252e3b";c.fillRect(0,460,w,52);
   for(const x of [255,769]){
     stroke(c,"#151c27",4,[x,0],[x,512]);
     c.fillStyle="#232e3d";c.fillRect(x-92,102,184,114);
-    c.fillStyle="#414c59";c.fillRect(x-89,104,178,105);
+    c.fillStyle="#3b4956";c.fillRect(x-89,104,178,105);
     c.fillStyle="#151e29";c.fillRect(x-89,119,178,8);
     c.fillStyle="#abb1af";c.fillRect(x+61,119,7,16);
   }
@@ -211,7 +258,7 @@ const pants = textile((c,w,h)=>{
   stroke(c,"#58626b",2,[388,272],[512,249],[636,272]);
 });
 const sleeves = textile((c,w,h)=>{
-  c.fillStyle="#f35817";c.fillRect(0,0,w,h);
+  c.fillStyle="#e6530e";c.fillRect(0,0,w,h);
   c.fillStyle="#27313c";c.fillRect(0,0,w,95);c.fillRect(0,455,w,57);
   c.fillStyle="#17212a";c.fillRect(0,477,w,19);
   for(const x of [256,768]){
@@ -221,52 +268,6 @@ const sleeves = textile((c,w,h)=>{
     c.fillStyle="#f57934";c.fillRect(x+9,158,32,7);
   }
 });
-// A ring follows each section of the bent limb. Blending the two bone
-// directions around the joint keeps the outer fabric continuous.
-function garment(parent, leg, side) {
-  const radii = leg ? [.103,.112,.119,.106,.114,.106,.104,.113,.099,.108,.108,.11,.118,.115,.117,.115,.08]
-    : [.057,.066,.071,.076,.074,.083,.092,.086,.086,.092,.095,.096,.102,.101,.09,.068,.016];
-  const rows=48, cols=28, coords=[], uv=[], idx=[], colors=[], offsets=[];
-  for(let j=0;j<=rows;j++){
-    const t=j/rows, k=Math.min(15,Math.floor(t*16)), r=mix(radii[k],radii[k+1],t*16-k);
-    for(let i=0;i<=cols;i++){
-      const a=i*2*PI/cols, u=Math.cos(a), v=Math.sin(a);
-      const wave=Math.sin(a*5+side+t*3)*.37+Math.sin(9*a-7*t)*.18+
-        Math.sin(76*t+3*Math.sin(a*2+t*11)+side*4)*(.22+.38*Math.abs(Math.cos(t*7)))+
-        .25*Math.cos(t*117+3*u+side);
-      const radius=r*(1+wave*.068);
-      offsets.push([u*radius,v*radius*(leg?.91:1),.008*Math.sin(3*a+7*t)*Math.sin(PI*t)]);
-      const ao=(.9+.15*wave)*(1-.28*Math.pow(t,4))*(1-.17*Math.exp(-t*13));
-      colors.push(ao,ao,ao);
-      coords.push(0,0,0);uv.push(i/cols,t);
-      const n=j*(cols+1)+i;
-      if(i&&j)idx.push(n-cols-2,n-1,n,n-cols-2,n,n-cols-1);
-    }
-  }
-  const geometry=geo(coords,idx,colors,uv);
-  const cloth=mesh(parent,geometry,leg?pants:sleeves);
-  cloth.frustumCulled=false;
-  const pos=geometry.attributes.position, axis=new V(), x=new V(), z=new V(), p=new V();
-  pos.setUsage(T.DynamicDrawUsage);
-  return (a,b,c)=>{
-    const lower=b.clone().sub(a), upper=c.clone().sub(b);
-    for(let j=0;j<=rows;j++){
-      const t=j/rows, f=T.MathUtils.smoothstep(t,.34,.66);
-      axis.copy(lower).lerp(upper,f).normalize();
-      x.set(axis.y,-axis.x,0).normalize();
-      z.crossVectors(x,axis);
-      // Round the elbow / knee through a short quadratic blend.
-      const d=t-.5, blend=Math.abs(d)<.13 ? (d+.13)**2/.26 : Math.max(0,2*d);
-      p.copy(a).addScaledVector(lower,2*t-blend).addScaledVector(upper,blend);
-      for(let i=0;i<=cols;i++){
-        const n=j*(cols+1)+i,[u,v,w]=offsets[n];
-        pos.setXYZ(n,p.x+x.x*u+z.x*v+axis.x*w,p.y+x.y*u+z.y*v+axis.y*w,p.z+z.z*v+axis.z*w);
-      }
-    }
-    pos.needsUpdate=true;
-    geometry.computeVertexNormals();
-  };
-}
 const limbs=[];
 for(const s of [-1,1]){
   const boot=group(spin);
@@ -284,6 +285,14 @@ for(const s of [-1,1]){
     box(boot,0x4e5963,.026,.103,side*.078,.056,.048,.012).rotation.z=.5;
     box(boot,0xbac8cc,.018,.107,side*.088,.028,.013,.008).rotation.z=.5;
   }
+  // Snow catches on the laces and the edges of the molded binding.
+  piping(boot,0x607585,.007,[[-.154,.041,-.048],[-.161,.039,0],[-.154,.041,.048]]);
+  for(const side of [-1,1]){
+    const dial=mesh(boot,new T.CylinderGeometry(.017,.017,.011,14),
+      finishMaterial(0xadbbc8,.29,.72),-.097,.078,side*.077);
+    dial.rotation.x=PI/2;
+    box(boot,0x263e47,-.098,.079,side*.084,.021,.008,.005);
+  }
   for(let i=0;i<2;i++){
     const x=-.111+i*.086,y=.106+i*.046;
     piping(boot,graphite,.021,[[x+.018,.038,-.071],[x,y-.02,-.062],[x-.015,y+.004,0],[x,y-.02,.062],[x+.018,.038,.071]]);
@@ -297,17 +306,20 @@ for(const s of [-1,1]){
   const hand=group(body);
   section(hand,0x131b24,[[-.148,.015,.011],[-.14,.035,.026],[-.099,.054,.04],[-.053,.05,.046],
     [-.02,.045,.041],[.008,.06,.054],[.054,.059,.054]],.03,24);
+  section(hand,0x394753,[[-.022,.052,.046],[-.016,.056,.049],[-.001,.061,.055],[.004,.058,.053]]);
+  box(hand,0x0b1117,0,-.013,s*.05,.039,.029,.012);
+  box(hand,0xcd602e,0,-.013,s*.057,.021,.005,.002);
   ball(hand,graphite,-.037,-.055,-s*.028,.03,.062,.027).rotation.z=-.42;
   for(let i=0;i<3;i++) piping(hand,0x303943,.005,[
     [-.041,-.12+i*.026,s*.014],[0,-.123+i*.026,s*.045],[.037,-.117+i*.026,s*.024]]);
-  limbs.push({s,hand,pant:garment(spin,true,s),sleeve:garment(body,false,s)});
+  limbs.push({s,hand,pant:garment(spin,true),sleeve:garment(body,false)});
 }
 rider.traverse(o=>{
   if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}
 });
 const shadow = mesh(
   scene,
-  new T.PlaneGeometry(1.48, 2.5),
+  new T.PlaneGeometry(.92, 2.16),
   new T.MeshBasicMaterial({
     transparent: true,
     depthWrite: false,
@@ -321,27 +333,28 @@ const shadow = mesh(
   }),
 );
 function pose(f, yaw, lean, bend, press, air, grab, menu) {
-  let basis = new T.Matrix4().makeBasis(f.right, f.up, f.dir.clone().negate());
+  const basis = new T.Matrix4().makeBasis(f.right, f.up, f.dir.clone().negate());
   rider.quaternion.setFromRotationMatrix(basis);
   shadow.quaternion.copy(rider.quaternion);
+  shadow.rotateY(yaw);
   shadow.rotateX(-PI / 2);
   shadow.position
     .copy(f.p)
     .addScaledVector(f.up, 0.019)
-    .addScaledVector(f.right, 0.12);
-  shadow.material.opacity = 1 / (1 + air * 1.2);
+    .addScaledVector(f.right, .04);
+  shadow.material.opacity = .84 / (1 + air * 5);
   rider.position
     .copy(f.p)
     .addScaledVector(
       f.up,
-      air + Math.abs(press) * 0.093 + Math.abs(lean) * 0.048 - 0.024,
+      air + Math.abs(press) * 0.093 + Math.abs(lean) * 0.058 - 0.024,
     );
-  spin.rotation.set(press * 0.15 + air * 0.09, yaw, lean * 0.33, "YXZ");
+  spin.rotation.set(press * 0.15 + air * 0.09, yaw, lean * 0.42, "YXZ");
   const squat=clamp(bend+.10*Math.abs(lean)+.24*air+.45*grab,0,1), breath=.006*Math.sin(elapsed*2.25);
-  const hip=.878-.246*squat+breath;
-  body.position.set(.093+.086*squat,hip,press*.17+(menu?-.055:-lean*.031));
-  body.rotation.set(-lean*.36-press*.24+grab*.55+(menu?.035:0),
-    menu?-.065:-.44+.11*lean,.30+squat*.48+grab*.39,"YXZ");
+  const hip=.914-.276*squat+breath;
+  body.position.set(.093+.086*squat,hip,press*.17+(menu?-.047:-.06-lean*.044));
+  body.rotation.set(-lean*.28-press*.24+grab*.55+(menu?.055:0),
+    menu?-.065:-.53+.19*lean,.30+squat*.48+grab*.39,"YXZ");
   head.rotation.y=menu?-.32+.042*Math.sin(elapsed*.83):-1.02*Math.tanh(2.7*Math.cos(yaw))+.16*lean;
   head.rotation.z=-.165-.34*squat;
   for(const {s,hand,pant,sleeve} of limbs){
@@ -351,13 +364,13 @@ function pose(f, yaw, lean, bend, press, air, grab, menu) {
     axis.normalize();
     const pole=new V(-1,0,s*.32+lean*.19);
     pole.addScaledVector(axis,-pole.dot(axis)).normalize();
-    const mid=foot.clone().lerp(thigh,.49).addScaledVector(pole,Math.sqrt(Math.max(.003,.397**2-length**2/4)));
+    const mid=foot.clone().lerp(thigh,.49).addScaledVector(pole,Math.sqrt(Math.max(.003,.405**2-length**2/4)));
     pant(foot,mid,thigh);
-    const reach=menu?0:Math.abs(lean)*.19+Math.min(air,1)*.23+Math.abs(press)*.15;
+    const reach=menu?.023:Math.abs(lean)*.23+.10*Math.abs(Math.sin(yaw))+Math.min(air,1)*.23+Math.abs(press)*.15;
     const shoulder=new V(.014,.483,s*.193);
     const elbow=new V(.005+.044*s,.191+reach*.56+lean*s*.083,s*(.32+reach*.44));
-    const wrist=new V(-.226+s*.095,-.033+reach*1.16+lean*s*.147-s*.054,
-      s*(.39+reach)+breath*1.45);
+    const wrist=new V(-.228+s*.09,-.023+reach*1.06+lean*s*.139-s*.047,
+      s*(.386+reach)+breath*1.45);
     if(s===1 && grab>0){
       const grip=new V(-.14,.099,.015).sub(body.position).applyQuaternion(body.quaternion.clone().invert());
       elbow.lerp(shoulder.clone().lerp(grip,.48).add(new V(-.09,0,.12)),grab);
@@ -366,6 +379,7 @@ function pose(f, yaw, lean, bend, press, air, grab, menu) {
     sleeve(wrist,elbow,shoulder);
     hand.position.copy(wrist);
     hand.quaternion.setFromUnitVectors(new V(0,1,0),elbow.clone().sub(wrist).normalize());
-    hand.rotateZ(.12);
+    hand.rotateZ(s===1 ? .18-.98*grab : .18);
+    hand.rotateY(.35*s);
   }
 }

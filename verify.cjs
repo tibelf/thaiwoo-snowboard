@@ -18,7 +18,10 @@ const { chromium } = require("playwright-core"),
       console.log(e.stack);
     });
     p.on("console", (e) => {
-      if (e.type() === "error") console.log(e.text());
+      if (e.type() === "error") {
+        console.log(e.text());
+        if (/Shader Error|WebGLProgram|GL_INVALID/.test(e.text())) errors.push(e.text());
+      }
     });
     await p.addInitScript(() => {
       window.requestAnimationFrame = () => 0;
@@ -49,6 +52,25 @@ const { chromium } = require("playwright-core"),
       };
       draw(0.01);
     });
+    const rendering = await p.evaluate(() => {
+      const clothing = [];
+      rider.traverse(obj => {
+        if (!obj.isSkinnedMesh) return;
+        const {skinWeight:w, skinIndex:ids} = obj.geometry.attributes;
+        const n = obj.skeleton.bones.length;
+        let error = 0;
+        for (let i=0; i<w.count; i++) {
+          const sum=w.getX(i)+w.getY(i)+w.getZ(i)+w.getW(i);
+          error = Math.max(error,Math.abs(1-sum));
+        }
+        if (!(error<1e-5) || ids.array.some(j => j>=n) ||
+            !obj.skeleton.boneMatrices.every(Number.isFinite)) throw Error("Invalid skin");
+        clothing.push(n);
+      });
+      return {clothing, shadows:piste.receiveShadow, snow:piste.material.isMeshStandardMaterial};
+    });
+    assert.deepEqual(rendering, {clothing:[9,9,9,9], shadows:true, snow:true});
+    console.log("Outerwear weights, skeletons and snow receiver ok");
     let press = (k) => p.keyboard.press(k),
       down = (k) => p.keyboard.down(k),
       up = (k) => p.keyboard.up(k),

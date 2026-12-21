@@ -13,7 +13,7 @@ shutil.copyfile(root / "THREE-LICENSE.txt", output / "THREE-LICENSE.txt")
 comparison = output / "compare"
 comparison.mkdir(exist_ok=True)
 shutil.copyfile(root / "compare/index.html", comparison / "index.html")
-for spot in ("home", "510", "1420"):
+for spot in ("home", "235", "510", "800", "1200", "1420"):
     for version in ("before", "after"):
         image = f"{version}-{spot}.jpg"
         shutil.copyfile(root / "compare" / image, comparison / image)
