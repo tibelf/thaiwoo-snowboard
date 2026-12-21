@@ -677,3 +677,27 @@ body:not(.survey) #reference { display: none; }
   #readout small { display: none; }
   .surveyActions { gap: 4px; }
 }
+
+.play.helmet :is(header, #hud, #shade) {
+  display: none;
+}
+
+.launch { display: flex; gap: 8px }
+#start { flex: 1; padding-inline: 16px; font-size: 18px; white-space: nowrap }
+#helmet {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 38%;
+  background: #0a2039d9;
+  border: 1px solid #ffffff45;
+  font-size: 14px;
+}
+#helmet:hover { background: #244d70 }
+#helmet svg { width: 22px; fill: none; stroke: currentColor; stroke-width: 1.7 }
+#helmet kbd { margin: 0; padding: 2px 4px; min-width: 19px }
+@media (max-width: 460px) {
+  #helmet kbd, #start span { display: none }
+  #start { justify-content: center }
+}

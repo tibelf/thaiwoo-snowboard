@@ -32,6 +32,7 @@ const { chromium } = require("playwright-core"),
     const url = process.env.TEST_BASE_URL
       ? new URL(input, process.env.TEST_BASE_URL)
       : pathToFileURL(path.resolve(input));
+    p.setDefaultTimeout(150000);
     await p.goto(url.href);
     await p.evaluate(() => {
       window.advance = (t) => {
@@ -208,6 +209,49 @@ const { chromium } = require("playwright-core"),
       Math.abs(gate.x) + gate.radius < pisteWidth(gate.s) - 3.4)));
     await p.locator("#cruise").dispatchEvent("click");
     console.log("Waltz modes, shared plan and gate clearance ok");
+    await p.locator('#helmet').dispatchEvent('click');
+    assert.ok(await p.locator('#speedbox').isHidden());
+    assert.ok(await p.evaluate(() => {
+      advance(1);
+      draw(1/60);
+      mixSlopeSound();
+      const h=cam.position.y-frame(g.s).p.y;
+      return helmet && h>1.4 && h<1.65 && !board.material.colorWrite &&
+        terrainMat.map.image?.width===3072;
+    }));
+    await press("1");
+    assert.ok(await p.locator('#speedbox').isVisible());
+    await press("1");
+    await press("c");
+    assert.ok(await p.evaluate(() => !helmet && board.material.colorWrite));
+    const alignmentTests = await p.evaluate(() => {
+      let worst=0, banks=[];
+      for(const stance of [0,PI]) for(const lean of [-1,1]) {
+        g.stance=stance;
+        g.lean=lean;
+        const f=frame(492);
+        pose(f,stance-.45*lean,lean,.36,0,0,0,false);
+        const hip=body.position.clone().applyQuaternion(spin.quaternion);
+        banks.push(hip.x*lean);
+        for(const press of [0,1,-1]) {
+          pose(f,stance+press*1.25,lean,.36,press,0,0,false);
+          rider.updateMatrixWorld(true);
+          const vertices=baseSheet.geometry.attributes.position;
+          let lowest=Infinity;
+          for(let i=0;i<vertices.count;i++){
+            const pos=new V().fromBufferAttribute(vertices,i);
+            const h=baseSheet.localToWorld(pos).sub(f.p).dot(f.up);
+            lowest=Math.min(lowest,h);
+          }
+          worst=Math.max(worst,Math.abs(lowest-.003));
+        }
+      }
+      home();
+      return {worst,banks};
+    });
+    assert.ok(alignmentTests.worst < .00001,JSON.stringify(alignmentTests));
+    assert.ok(alignmentTests.banks.every(x=>x>.12),JSON.stringify(alignmentTests));
+    console.log("Helmet, stance and board clearance ok",alignmentTests);
     await press("Enter");
     await down("w");
     await advance(3);

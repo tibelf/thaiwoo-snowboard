@@ -229,7 +229,7 @@ function deck(offset, col) {
 }
 let board = deck(0.005, 0xffffff);
 deck(0, 0x030e16);
-deck(-0.006, 0x295c63);
+const baseSheet = deck(-0.006, 0x295c63);
 board.material.map = canvasTex(256, 1024, (c, w, h) => {
   c.fillStyle = "#0b1f2d";
   c.fillRect(0, 0, w, h);
@@ -332,45 +332,67 @@ const shadow = mesh(
     }),
   }),
 );
+// Solve the board's support point on the local tangent plane. The uphill
+// edge can rise during a press, but the other edge stays on the snow.
+const deckMatrix = new T.Matrix4();
+function contactOffset() {
+  const coords = baseSheet.geometry.attributes.position;
+  const m = deckMatrix.makeRotationFromQuaternion(spin.quaternion).elements;
+  let low = Infinity;
+  for (let i=0;i<coords.count;i++) {
+    low = Math.min(low, m[1]*coords.getX(i)+m[5]*coords.getY(i)+m[9]*coords.getZ(i));
+  }
+  return .003-low;
+}
+
 function pose(f, yaw, lean, bend, press, air, grab, menu) {
   const basis = new T.Matrix4().makeBasis(f.right, f.up, f.dir.clone().negate());
   rider.quaternion.setFromRotationMatrix(basis);
   shadow.quaternion.copy(rider.quaternion);
   shadow.rotateY(yaw);
   shadow.rotateX(-PI / 2);
-  shadow.position
-    .copy(f.p)
-    .addScaledVector(f.up, 0.019)
-    .addScaledVector(f.right, .04);
+  shadow.position.copy(f.p).addScaledVector(f.up,.012);
   shadow.material.opacity = .84 / (1 + air * 5);
-  rider.position
-    .copy(f.p)
-    .addScaledVector(
-      f.up,
-      air + Math.abs(press) * 0.093 + Math.abs(lean) * 0.058 - 0.024,
-    );
-  spin.rotation.set(press * 0.15 + air * 0.09, yaw, lean * 0.42, "YXZ");
-  const squat=clamp(bend+.10*Math.abs(lean)+.24*air+.45*grab,0,1), breath=.006*Math.sin(elapsed*2.25);
-  const hip=.914-.276*squat+breath;
-  body.position.set(.093+.086*squat,hip,press*.17+(menu?-.047:-.06-lean*.044));
-  body.rotation.set(-lean*.28-press*.24+grab*.55+(menu?.055:0),
-    menu?-.065:-.53+.19*lean,.30+squat*.48+grab*.39,"YXZ");
-  head.rotation.y=menu?-.32+.042*Math.sin(elapsed*.83):-1.02*Math.tanh(2.7*Math.cos(yaw))+.16*lean;
-  head.rotation.z=-.165-.34*squat;
+
+  // The uphill edge reverses with stance. Blend through flat-base during
+  // a butter and hold a modest heel edge while sideslipping.
+  const forward = Math.cos(yaw);
+  const lead = Math.tanh(3.8*forward);
+  const slide = menu ? 0 : g.brake;
+  const bank = lean*lead*(1-slide)*(1-.88*Math.abs(press));
+  const airborne = T.MathUtils.smoothstep(air,0,.38);
+  const roll = mix(-bank*.53-slide*.20,.14*grab-.08*lean,airborne);
+  const pitch = press*.21 + airborne*(.095*lead-.12*grab);
+  spin.rotation.set(pitch,yaw,roll,"YXZ");
+  rider.position.copy(f.p).addScaledVector(f.up,air+contactOffset());
+
+  const travel = menu ? 0 : T.MathUtils.smoothstep(g.v,2,18);
+  const compression = travel*(.026*Math.sin(g.s*.47)+.018*Math.sin(g.s*.82));
+  const squat=clamp(bend+.1*Math.abs(bank)+.24*air+.45*grab+compression,0,1);
+  const breath=.006*Math.sin(elapsed*2.25);
+  const hip=.913-.285*squat+breath;
+  const weight = menu ? -.047 : -lead*(.053+.025*travel)+.19*press;
+  body.position.set(.087+.075*squat+.058*slide,hip,weight);
+  body.rotation.set(.14*bank-press*.28+grab*.55+(menu?.055:0),
+    menu?-.065:-.53*lead-.16*bank,.29+squat*.53+grab*.35+.17*bank+.19*slide,"YXZ");
+  head.rotation.y = menu ? -.32+.042*Math.sin(elapsed*.83) : -1.03*lead+.15*bank;
+  head.rotation.z = -.165-.40*squat-.14*bank;
+  head.rotation.x = -.13*bank;
   for(const {s,hand,pant,sleeve} of limbs){
     const foot=new V(.039,.18,s*.278);
     const thigh=new V(.024,-.019,s*.092).applyQuaternion(body.quaternion).add(body.position);
     const axis=thigh.clone().sub(foot), length=axis.length();
     axis.normalize();
-    const pole=new V(-1,0,s*.32+lean*.19);
+    const pole=new V(-1,0,s*.34-bank*.18);
     pole.addScaledVector(axis,-pole.dot(axis)).normalize();
     const mid=foot.clone().lerp(thigh,.49).addScaledVector(pole,Math.sqrt(Math.max(.003,.405**2-length**2/4)));
     pant(foot,mid,thigh);
-    const reach=menu?.023:Math.abs(lean)*.23+.10*Math.abs(Math.sin(yaw))+Math.min(air,1)*.23+Math.abs(press)*.15;
+    const reach=menu?.023:Math.abs(bank)*.20+.13*Math.abs(Math.sin(yaw))+Math.min(air,1)*.23+Math.abs(press)*.15;
     const shoulder=new V(.014,.483,s*.193);
-    const elbow=new V(.005+.044*s,.191+reach*.56+lean*s*.083,s*(.32+reach*.44));
-    const wrist=new V(-.228+s*.09,-.023+reach*1.06+lean*s*.139-s*.047,
-      s*(.386+reach)+breath*1.45);
+    const swing = menu ? 0 : s*lead;
+    const elbow=new V(.024+.055*swing,.195+reach*.58+bank*s*.062,s*(.32+reach*.44));
+    const wrist=new V(-.211+swing*.129,-.017+reach*1.09+bank*s*.117-swing*.061,
+      s*(.389+reach)+breath*1.45-.039*lead*travel);
     if(s===1 && grab>0){
       const grip=new V(-.14,.099,.015).sub(body.position).applyQuaternion(body.quaternion.clone().invert());
       elbow.lerp(shoulder.clone().lerp(grip,.48).add(new V(-.09,0,.12)),grab);

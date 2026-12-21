@@ -26,9 +26,9 @@ function resize() {
 }
 window.onresize = resize;
 resize();
-const sun = new T.DirectionalLight(0xffe3c4, 3.25);
+const sun = new T.DirectionalLight(0xffe1b9, 4.16);
 sun.position.set(-0.8, 1, 0.35);
-scene.add(sun, new T.HemisphereLight(0xd6e7ff, 0xb7cbe4, .72));
+scene.add(sun, new T.HemisphereLight(0xc3ddff, 0xb7cbe4, .79));
 
 function group(p = scene) {
   let o = new T.Group();
@@ -83,11 +83,16 @@ const sky = mesh(
 float hash(vec2 p){return fract(sin(dot(mod(p,500.),vec2(41.3,289.1)))*4358.5453);}
 float noise(vec2 p){vec2 f=fract(p);f=f*f*(3.-2.*f);p=floor(p);return mix(mix(hash(p),hash(p+vec2(1,0)),f.x),mix(hash(p+vec2(0,1)),hash(p+1.),f.x),f.y);}
 void main(){vec3 d=normalize(v);float h=max(.0,d.y);
-vec3 c=mix(vec3(.955,.945,.932),vec3(.07,.36,.70),1.-exp(-4.3*h));
-vec2 p=d.xz/(.06+h)*2.2+clock*.005; p.x*=.48;
-float n=0.,a=.52;for(int i=0;i<6;i++){n+=noise(p)*a;p=p*2.09+3.;a*=.51;}
-c=mix(c,vec3(.997,.992,.99),smoothstep(.50,.84,n)*smoothstep(.01,.14,h)*.65);
-float sun=max(0.,dot(d,normalize(vec3(-10.,9.,2.4))));c+=vec3(.55,.37,.15)*pow(sun,14.);
+float sun=max(0.,dot(d,normalize(vec3(-10.,6.9,2.9))));
+vec3 c=mix(vec3(.99,.93,.82),vec3(.28,.59,.86),1.-exp(-10.*h));
+c=mix(c,vec3(.055,.244,.50),smoothstep(.04,.95,h));
+vec2 p=d.xz/(.08+h)*2.3+clock*.004; p.x*=.44;
+p+=.51*vec2(noise(p*.61),noise(p*.8+19.));
+float n=0.,a=.53;
+for(int i=0;i<6;i++){n+=noise(p)*a;p=p*2.11+3.;a*=.50;}
+float cloud=smoothstep(.44,.81,n)*smoothstep(.025,.12,h);
+c=mix(c,mix(vec3(.87,.87,.875),vec3(1.,.98,.918),n),cloud*.73);
+c+=vec3(.83,.55,.26)*pow(sun,11.)+pow(sun,220.);
 gl_FragColor=vec4(c,1.);}`,
   }),
 );
@@ -152,45 +157,32 @@ for (let [id, pts] of mountain.lifts) {
       brush(liftDist, mix(x, a, j / n), mix(z, b, j / n), 4);
   }
 }
-// A tileable field of ridged noise breaks up the uniform DEM shading.
-// Modulate reflected light only, leaving the mapped heights untouched.
+// Match the DEM bake in world metres and fade to coarse slope lighting
+// outside its extent. Snow-covered runs and the station apron stay clear.
 function alpineMap() {
-  const n = 512, data = new Float32Array(n*n);
-  for(let size=4;size<=512;size*=2) {
-    const grid=Float32Array.from({length:size*size},()=>rand()-.5);
-    for(let y=0;y<n;y++) {
-      const v=y*size/n, j=Math.floor(v), b=v-j;
-      for(let x=0;x<n;x++) {
-        const u=x*size/n, i=Math.floor(u), a=u-i;
-        const left=i, right=(i+1)%size, top=j*size, low=((j+1)%size)*size;
-        const f=mix(mix(grid[top+left],grid[top+right],a),
-          mix(grid[low+left],grid[low+right],a),b);
-        data[x+y*n] += (Math.abs(f)-.16)*Math.pow(4/size,.32);
-      }
-    }
-  }
-  const map=canvasTex(n,n,(c)=>{
-    const im=c.createImageData(n,n);
-    for(let k=0;k<data.length;k++){
-      const value=clamp(.54+data[k]*1.35+rand()*.135,0,1);
-      im.data.set([123+132*value,137+118*value,151+104*value,255],4*k);
-    }
-    c.putImageData(im,0,0);
-  });
-  map.wrapS=map.wrapT=T.RepeatWrapping;
-  const mat=new T.MeshBasicMaterial({map,vertexColors:true});
-  mat.onBeforeCompile=shader=>{
-    shader.fragmentShader=shader.fragmentShader.replace("#include <map_fragment>",`
-      vec2 p=vMapUv;
-      vec3 ridge=texture2D(map,p).rgb;
-      vec3 rock=texture2D(map,mat2(.71,.71,-.71,.71)*p*6.23).rgb;
-      float snow=smoothstep(.55,.94,vColor.r);
-      vec3 detail=(ridge*.61+rock*.39)*1.36;
-      vec3 needles=texture2D(map,p*14.7).rgb;
-      float grove=smoothstep(.28,.75,rock.g*.53+ridge.g*.47);
-      detail *= mix(vec3(.51,.61,.68)+needles*.34,vec3(1.08),grove);
-      diffuseColor.rgb*=mix(detail,vec3(1.),snow*.86);
-    `);
+  const map = new T.TextureLoader().load(winterRidges);
+  map.colorSpace = T.SRGBColorSpace;
+  map.anisotropy = 4;
+  const mat = new T.MeshBasicMaterial({map, vertexColors:true});
+  mat.onBeforeCompile = shader => {
+    shader.vertexShader = 'varying vec3 ridgePosition;\n'+shader.vertexShader
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nridgePosition=position;');
+    shader.fragmentShader = 'varying vec3 ridgePosition;\n'+shader.fragmentShader
+      .replace('#include <map_fragment>','')
+      .replace('#include <color_fragment>', `
+        vec2 edge=abs(vMapUv-.5);
+        float weight=1.-smoothstep(.415,.499,max(edge.x,edge.y));
+        float trail=smoothstep(.62,.86,vColor.r);
+        vec3 hills=texture2D(map,vMapUv).rgb;
+        diffuseColor.rgb=mix(vColor.rgb,hills,weight*(1.-trail));
+      `)
+      .replace('#include <fog_fragment>', `
+        float metres=length(cameraPosition-ridgePosition);
+        float low=1.-smoothstep(50.,520.,ridgePosition.y);
+        float mist=1.-exp(-metres*(.00026+.00022*low));
+        vec3 air=mix(vec3(.54,.67,.81),vec3(.87,.878,.87),low*.43+smoothstep(4100.,8000.,metres)*.5);
+        gl_FragColor.rgb=mix(gl_FragColor.rgb,air,mist);
+      `);
   };
   return mat;
 }
@@ -228,7 +220,7 @@ function terrain(n, scale, far) {
       col.lerp(new T.Color(0xeaf6ff), snow);
       colors.push(col.r, col.g, col.b);
       pos.push(x, y - (far ? 2 : 0), z);
-      uv.push((x + y*.75) / 552, (z - y*.44) / 731);
+      uv.push(.5+x/6144, .5-z/6144);
       if (
         i &&
         j &&
@@ -320,14 +312,27 @@ function snowLightMap() {
         const lateral=x+amplitude*Math.sin(s/period+phase)+2*Math.cos(s/43+phase);
         c.lineTo(lateral,s);
       }
-      c.strokeStyle="rgba(128,161,192,.225)";
+      c.strokeStyle="rgba(115,150,188,.165)";
       c.lineWidth=.055+rand()*.11;
       c.stroke();
     }
   });
+  // Short, intersecting sideslips break up the continuous groomer lines.
+  const c=map.image.getContext("2d");
+  c.save();
+  for(let i=0;i<680;i++){
+    const u=22*Math.sin(371*i), v=run.length*((i*.6180339)%1);
+    const dx=8*Math.cos(i*3.33), length=5+10*(1+Math.cos(i*3.6));
+    c.beginPath();
+    c.moveTo(u,v);
+    c.bezierCurveTo(u+dx,v+length*.45,u+2*dx,v+length*.67,u+dx,v+length);
+    c.lineWidth=.08+.18*(.5+.5*Math.cos(i));
+    c.strokeStyle="rgba(94,132,174,.13)";
+    c.stroke();
+  }
+  c.restore();
   // Cast the padded poles and the high section banners onto the snow.
   if(run.id==="4C"){
-    const c=map.image.getContext("2d");
     for(const {s:at} of run.splits || []) {
       const s=at||14, {right,dir}=frame(s);
       const u=-winterSun.dot(right)/winterSun.y;
@@ -352,13 +357,18 @@ function treeShade(map,x,z,h,s) {
   const dx=x-p.x,dz=z-p.z;
   const u=right.x*dx+right.z*dz;
   const v=s+dx*dir.x+dz*dir.z;
-  const across=-winterSun.dot(right)/winterSun.y;
-  const along=-(winterSun.x*dir.x+winterSun.z*dir.z)/winterSun.y;
+  // Project onto the inclined face rather than onto a level plane.
+  const horizontal=Math.hypot(dir.x,dir.z);
+  const down=-(winterSun.x*dir.x+winterSun.z*dir.z)/horizontal;
+  const rise=Math.max(2,winterSun.y+dir.y*down/horizontal);
+  const across=-winterSun.dot(right)/rise;
+  const along=down/(horizontal*rise);
   if(Math.abs(u+h*across)>pisteWidth(s)+6) return;
   const c=map.image.getContext("2d");
   c.save();
-  c.transform(along,-across,-across,-along,u+across*h,v+along*h);
-  c.globalAlpha=.46;
+  const scale=Math.hypot(along,across);
+  c.transform(along/scale,-across/scale,-across,-along,u+across*h,v+along*h);
+  c.globalAlpha=.39;
   c.drawImage(fir.material.map.image,-h*.29,0,h*.58,h);
   c.restore();
 }
@@ -643,7 +653,7 @@ function forest(min, ground, best) {
     const stand = waltz && d < 75 ** 2 ? waltzTreeStand(x, z, best[k]) : null;
     if (stand !== null && rand() > stand) continue;
     let y = ground(x, z) - .95,
-      h = 5 + rand() * 8,
+      h = 6 + rand() * 9,
       rot = rand() * 6;
     let pine = rand() < (stand ?? (0.54 + 0.31 * Math.sin(x / 46 + z / 35)));
 
@@ -671,7 +681,7 @@ function forest(min, ground, best) {
   const distant=batch(fir.geometry,fir.material);
   function woods(x,y,z,w,h,d,rot,color) {
     if(x===undefined) return distant();
-    distant(x,y-h*.45,z,w*1.6,h,d*1.6,rot,color);
+    distant(x,y-h*.51,z,w*1.5,h*.91,d*1.5,rot,color);
   }
   for (let k = 0; k < 1900; k++) {
     let a = rand() * 2880 - 1440,
@@ -704,7 +714,7 @@ function forest(min, ground, best) {
         h,
         h * 0.39,
         rand() * PI,
-        rand() < 0.52 ? 0xaabaca : 0xe2d5cc,
+        rand() < 0.52 ? 0xb4c3cf : 0xd3c4ba,
       );
     }
   }

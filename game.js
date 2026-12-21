@@ -7,8 +7,10 @@ let state = "home",
   last = performance.now(),
   sound = true,
   audio,
-  gain,
-  filter,
+  wind,
+  edgeNoise,
+  cabinHum,
+  helmet = false,
   view = 0;
 const levels = ["初级", "中级", "高级"];
 const timeStr = (t) => {
@@ -55,6 +57,9 @@ function reset() {
     t: 0,
     score: 0,
     lean: 0,
+    follow: 0,
+    residualYaw: 0,
+    releaseGrab: 0,
     brake: 0,
     air: 0,
     vy: 0,
@@ -221,11 +226,13 @@ $("leaveSurvey").onclick = () => {
 };
 function home() {
   state = "home";
+  setHelmet(false);
   document.body.classList.remove("play");
   hide();
   reset();
 }
-function start() {
+function start(firstPerson = false) {
+  if (state === "home") setHelmet(firstPerson === true);
   hide();
   reset();
   state = "playing";
@@ -282,7 +289,8 @@ function help() {
     ["空格", "按住蓄力，松开起跳"],
     ["空中 Q / E", "左右转体，长按可连转"],
     ["空中 F", "抓板"],
-    ["C / M", "切换视角 / 音效"],
+    ["C / M", "切换跟拍视角 / 音效"],
+    ["1", "切换第一人称 · 隐藏仪表"],
     ["Esc / R", "暂停 / 重滑"],
   ];
   show(
@@ -367,7 +375,8 @@ function finish() {
 }
 $("guide").onclick = help;
 $("pause").onclick = menu;
-$("start").onclick = start;
+$("start").onclick = () => start();
+$("helmet").onclick = () => start(true);
 $("close").onclick = hide;
 $("choose").onclick = $("standardChoice").onclick = pick;
 $("tips").onclick = help;
@@ -387,18 +396,52 @@ function unlock() {
   }
   try {
     audio = new AudioContext();
-    let buf = audio.createBuffer(1, audio.sampleRate * 2, audio.sampleRate);
-    let out = buf.getChannelData(0);
-    for (let i = 0; i < out.length; i++) out[i] = Math.random() * 2 - 1;
-    let src = audio.createBufferSource();
-    src.loop = true;
-    src.buffer = buf;
-    filter = audio.createBiquadFilter();
-    gain = audio.createGain();
-    gain.gain.value = 0;
-    src.connect(filter).connect(gain).connect(audio.destination);
-    src.start();
-  } catch {}
+    // Separate turbulent wind, granular edge contact and the low mechanical
+    // sound of a passing gondola. Each layer has its own envelope and pan.
+    function layer(type, frequency, q) {
+      const buffer=audio.createBuffer(1,audio.sampleRate*3,audio.sampleRate);
+      const samples=buffer.getChannelData(0);
+      for(let i=0;i<samples.length;i++) samples[i]=Math.random()*2-1;
+      const src=audio.createBufferSource(), eq=audio.createBiquadFilter();
+      const gain=audio.createGain(), pan=audio.createStereoPanner();
+      src.loop=true;
+      src.buffer=buffer;
+      eq.type=type;
+      eq.frequency.value=frequency;
+      eq.Q.value=q;
+      gain.gain.value=0;
+      src.connect(eq).connect(gain).connect(pan).connect(audio.destination);
+      src.start();
+      return (level,hz,side,fade)=>{
+        const t=audio.currentTime;
+        gain.gain.setTargetAtTime(level,t,fade);
+        eq.frequency.setTargetAtTime(hz,t,fade);
+        pan.pan.setTargetAtTime(clamp(side,-1,1),t,.08);
+      };
+    }
+    wind=layer('lowpass',310,.8);
+    edgeNoise=layer('bandpass',1300,.55);
+    cabinHum=layer('bandpass',156,7);
+  } catch { wind=edgeNoise=cabinHum=null; }
+}
+function mixSlopeSound() {
+  if (!wind) return;
+  const active=sound && state==="playing" && !modal;
+  const speed=active ? g.v/27 : 0;
+  const pressure=Math.abs(g.lean)*.74+g.brake*1.6+g.land*2;
+  const rasp=.74+.21*Math.sin(g.s*1.76)+.1*Math.sin(g.s*4.71);
+  wind(speed*speed*.38,280+speed*400,-g.follow*.58,.11);
+  edgeNoise(g.air ? 0 : speed*(.043+pressure*.15)*rasp,1050+pressure*510,g.lean*.48,.033);
+  let near=38, side=0;
+  if (active) for(const {o} of cabs){
+    if (!o.visible) continue;
+    const d=o.position.distanceTo(cam.position);
+    if (d>=near) continue;
+    near=d;
+    side=(o.position.x-cam.position.x)*cam.matrixWorld.elements[0]+
+      (o.position.z-cam.position.z)*cam.matrixWorld.elements[2];
+  }
+  cabinHum(.6*(1-near/38)**2,145+near*.5,side/18,.19);
 }
 function tone(hz) {
   if (!sound || !audio) return;
@@ -489,6 +532,7 @@ window.onkeydown = (e) => {
     return;
   }
   if (state === "home") {
+    if (k === "Digit1" || k === "Numpad1") return start(true);
     if (k === "KeyV" && run.id === "4C") $("inspect").click();
     if (k === "Enter" || k === "Space") start();
     if (k === "ArrowLeft" || k === "ArrowRight")
@@ -496,7 +540,11 @@ window.onkeydown = (e) => {
     return;
   }
   if (k === "KeyR") return start();
-  if (k === "KeyC") view = (view + 1) % 3;
+  if (k === "Digit1" || k === "Numpad1") return setHelmet(!helmet);
+  if (k === "KeyC") {
+    if (helmet) setHelmet(false);
+    else view = (view + 1) % 3;
+  }
   keys[k] = true;
   if (k === "KeyQ" || k === "KeyE") {
     if (!g.air) butter(k === "KeyQ" ? -1 : 1);
@@ -525,6 +573,8 @@ function physics(dt) {
   g.life -= dt;
   g.cool -= dt;
   g.land = Math.max(0, g.land - dt * 3.7);
+  g.residualYaw *= Math.exp(-dt*14);
+  g.releaseGrab *= Math.exp(-dt*18);
   let f = frame(g.s),
     slope = Math.max(0.035, -f.dir.y);
   g.lean = mix(g.lean, steer, 1 - Math.exp(-dt * 6));
@@ -575,11 +625,17 @@ function physics(dt) {
             (g.held ? " + 抓板" : ""),
           50 + 100 * Math.abs(n) + (g.held ? 100 : 0),
         );
+      g.residualYaw = g.spin - n * PI;
+      g.releaseGrab = g.grab;
       g.stance += n * PI;
       g.spin = 0;
       g.grab = 0;
     }
   }
+  // Time-based damping is independent of render rate. Side velocity lags
+  // the edge change, so the camera follows the path instead of the keys.
+  const lateral = clamp(g.dx/Math.max(3,g.v),-.8,.8);
+  g.follow = mix(g.follow, lateral, 1-Math.exp(-dt*5.8));
   g.x += g.dx * dt;
   const limit = pisteWidth(g.s) - 3.4;
   if (Math.abs(g.x) > limit) {
@@ -683,7 +739,10 @@ tg.setAttribute("uv",new T.BufferAttribute(trackUv,2));
 trail.frustumCulled = false;
 function effects(dt, f) {
   const edge = Math.min(1.25,g.brake+Math.abs(g.lean)+g.land);
-  let n = g.air ? 0 : Math.floor(g.v * dt * (7 + 86 * edge));
+  // Keep powder density stable across display rates and slow traverses.
+  g.pendingSnow = g.air ? 0 : (g.pendingSnow || 0) + g.v*dt*(7+86*edge);
+  let n = Math.floor(g.pendingSnow);
+  g.pendingSnow -= n;
   flakes.forEach((o, i) => {
     if (o.life <= 0 && n-- > 0) {
       o.life = o.duration = .18+rand()*.31;
@@ -699,13 +758,13 @@ function effects(dt, f) {
         .copy(f.up)
         .multiplyScalar((.37+rand()*3.1)*speed)
         .addScaledVector(f.dir, g.v*(.22+.46*rand()))
-        .addScaledVector(f.right, side*4.2*speed - 4*g.lean);
+        .addScaledVector(f.right, side*4.8*speed - 5*g.lean);
     }
     if (o.life > 0) {
       o.p.addScaledVector(o.v, dt);
       o.v.y -= dt * 9.81;
       const t = o.life/o.duration;
-      plume.setXY(i, o.size*(o.size>1 ? 1.8-t : 1),t*(o.size>1?.32:1));
+      plume.setXY(i, o.size*(o.size>1 ? 1.8-t : 1),t*(o.size>1 ? .46 : 1));
       o.life -= dt;
       o.p.toArray(spray, i * 3);
     } else spray[i * 3 + 1] = -1500;
@@ -857,6 +916,15 @@ function hud() {
     g.draw = g.t;
   }
 }
+function setHelmet(on) {
+  helmet = on;
+  document.body.classList.toggle("helmet",on);
+  // Preserve the rider in the light's shadow pass, including aerial tricks.
+  rider.traverse(o=>{
+    if (!o.isMesh) return;
+    o.material.colorWrite = o.material.depthWrite = !on;
+  });
+}
 function draw(dt) {
   rider.visible = shadow.visible = state !== "survey";
   if (state === "survey") {
@@ -879,14 +947,11 @@ function draw(dt) {
   f.p.addScaledVector(f.right, g.x);
   let k = 1 - g.butter / 0.82,
     press = g.butter ? Math.sin(k * PI) * g.turn : 0;
-  let yaw = menu
-    ? 1.26
-    : g.stance +
-      g.spin +
-      0.16 * (1 - g.brake) +
-      (g.butter ? g.turn * PI * k * k * (3 - 2 * k) : 0) -
-      g.lean * 0.57 * (1 - g.brake) +
-      g.brake * (1.47 - g.lean * 0.14);
+  const heading = Math.asin(clamp(g.dx/Math.max(g.v,2),-.86,.86));
+  const yaw = menu ? 1.26 : g.stance + g.spin + g.residualYaw
+    + (g.butter ? g.turn*PI*k*k*(3-2*k) : 0)
+    - (heading*.84 + g.lean*.13)*(1-g.brake)
+    + g.brake*(1.47-g.lean*.14);
   pose(
     f,
     yaw,
@@ -899,7 +964,7 @@ function draw(dt) {
           g.land * 0.61 + g.brake*.23 + Math.abs(g.lean)*.16,
     press,
     g.air,
-    g.grab,
+    Math.max(g.grab,g.releaseGrab),
     menu,
   );
   powder.visible = trail.visible = !menu;
@@ -923,15 +988,15 @@ function draw(dt) {
     );
   } else {
     cam.clearViewOffset();
-    cam.fov = view === 1 ? 64 : view === 2 ? 72 : 56 + g.v * 0.21;
+    cam.fov = view === 1 ? 64 : view === 2 ? 72 : 55 + g.v * 0.245;
     const dis = [4.1, 7.2, 2.55][view],
       ht = [1.64, 3.15, 1.22][view];
     cam.position
       .copy(f.p)
       .addScaledVector(f.dir, -dis)
-      .addScaledVector(f.right, -g.lean * 0.76);
-    cam.position.y += ht + g.air * 0.38;
-    target.addScaledVector(f.dir, 2.3).addScaledVector(f.right, g.lean * 0.54);
+      .addScaledVector(f.right, -(g.follow*1.7+.15*g.lean));
+    cam.position.y += ht + g.air * 0.41 - .085*g.land;
+    target.addScaledVector(f.dir, 2.3).addScaledVector(f.right, .84*g.follow+.14*g.lean);
     if (run.id === "4C") {
       // Look into the next bend without changing the rider's board orientation.
       const ahead = frame(s + Math.min(g.v * 0.9, 18)).dir;
@@ -939,12 +1004,23 @@ function draw(dt) {
       target.y += 1.1 * (ahead.y - f.dir.y);
     }
     target.y += 1.12 + g.air * 0.6;
+    if (helmet) {
+      // Stabilised downhill gaze. Follow the rider's compression but keep
+      // the horizon in view during spins and grabs.
+      cam.fov = 77 + .29*g.v;
+      cam.position.copy(f.p).addScaledVector(f.right,.22*g.lean);
+      cam.position.y += 1.53 + g.air - .31*g.charge - .19*g.land - .18*g.brake
+        - .12*Math.abs(g.lean) - .13*g.grab + .013*Math.sin(g.s*.49);
+      target.copy(cam.position).addScaledVector(frame(s+5).dir,11)
+        .addScaledVector(f.right,5.7*g.follow+.58*g.lean);
+      target.y -= 1.37+.34*g.charge;
+    }
     if (!modal) effects(dt, f);
-    hud();
+    if (!helmet) hud();
   }
   cam.updateProjectionMatrix();
   cam.lookAt(target);
-  if (!menu) cam.rotateZ(-.034 * g.lean);
+  if (!menu) cam.rotateZ((helmet ? -.107 : -.048) * g.lean);
   updateWorld(elapsed);
   renderer.render(scene, cam);
 }
@@ -957,16 +1033,7 @@ function loop(now) {
       for (let t = dt; t > 0 && state === "playing"; t -= 1 / 120)
         physics(Math.min(1 / 120, t));
   }
-  if (gain) {
-    gain.gain.setTargetAtTime(
-      sound && !modal && state === "playing"
-        ? (g.v / 170) * (g.air ? 0.4 : 1 + g.brake + Math.abs(g.lean) * 0.6)
-        : 0,
-      audio.currentTime,
-      0.07,
-    );
-    filter.frequency.value = 420 + g.v * 32 + g.brake * 1300;
-  }
+  mixSlopeSound();
   if (!modal || !loop.frozen) draw(dt);
   loop.frozen = !!modal;
   requestAnimationFrame(loop);

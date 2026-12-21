@@ -1,6 +1,6 @@
 // Direction of the late afternoon sun, shared by snow, trees and sky.
-const winterSun = new V(-10, 9, 2.4);
-scene.fog = new T.FogExp2(0xa9c3dc, .000226);
+const winterSun = new V(-10, 6.9, 2.9);
+scene.fog = new T.FogExp2(0xadc2d4, .000405);
 
 // Trace the skyline once from the start of Waltz. Linear radiance exceeds
 // 1 around the solar disc. Three prefilters it for rough materials. The
@@ -95,14 +95,16 @@ function pisteSurface(groom, shade) {
         vec4 field=texture2D(relief,metres*vec2(.063,.026));
         vec4 crust=texture2D(relief,metres*.37+field.rg*.002);
         vec4 flecks=texture2D(relief,metres*1.9);
-        float wear=smoothstep(.19,.8,field.a*.68+crust.a*.32);
-        float phase=(metres.x+.025*field.a+.005*crust.a)*152.;
+        float dust=smoothstep(.3,.74,texture2D(relief,metres*vec2(.14,.093)).a);
+        float wear=smoothstep(.12,.79,field.a*.51+crust.a*.19+dust*.30);
+        float phase=(metres.x+.025*field.a+.006*crust.a+.017*dust)*152.;
         float grooves=(1.-smoothstep(.8,3.9,fwidth(phase)))*(.97-.87*wear);
         vec3 baked=texture2D(lightMap,vLightMapUv).rgb;
         float scrape=1.-baked.r;
+        baked=mix(baked,baked*vec3(.69,.87,1.2),smoothstep(.14,.45,scrape));
         vec3 albedo=texture2D(map,vMapUv).rgb;
         diffuseColor.rgb*=mix(vec3(.97,.985,1.),albedo,.27)*baked;
-        diffuseColor.rgb*=vec3(1.015,1.031,.982)+.123*(field.a-.5)+.12*(crust.b-.5)
+        diffuseColor.rgb*=vec3(1.053,1.046,1.01)+.147*(field.a-.5)+.12*(crust.b-.5)
           +.132*(flecks.b-.5)+.034*grooves*cos(phase);
       `)
       .replace('#include <roughnessmap_fragment>', `
@@ -114,7 +116,7 @@ function pisteSurface(groom, shade) {
         float orientation=sign(sx.x*sy.y-sx.y*sy.x);
         vec3 across=normalize((dx*sy.y-dy*sx.y)*orientation);
         vec3 along=normalize((dy*sx.x-dx*sy.x)*orientation);
-        vec2 grad=(field.rg-.5)*.16+(crust.rg-.5)*.38+(flecks.rg-.5)*.21;
+        vec2 grad=(field.rg-.5)*.22+(crust.rg-.5)*(.34+.52*wear)+(flecks.rg-.5)*.21;
         grad.x+=.166*grooves*sin(phase);
         normal=normalize(normal+grad.x*across+grad.y*along);
       `)
