@@ -1451,10 +1451,10 @@ function resize() {
 }
 window.onresize = resize;
 resize();
-const sun = new T.DirectionalLight(0xfff2dd, 2.1);
+const sun = new T.DirectionalLight(0xffefd9, 2.76);
 sun.position.set(-0.8, 1, 0.35);
-scene.add(sun, new T.HemisphereLight(0xd8eaff, 0xa6b7ca, 1.85));
-scene.fog = new T.FogExp2(0xb9d1e7, 0.000226);
+scene.add(sun, new T.HemisphereLight(0xd6e7ff, 0xb7cbe4, 1.46));
+scene.fog = new T.FogExp2(0xb1cbe4, 0.000261);
 function group(p = scene) {
   let o = new T.Group();
   p.add(o);
@@ -1508,8 +1508,8 @@ const sky = mesh(
 float hash(vec2 p){return fract(sin(dot(mod(p,500.),vec2(41.3,289.1)))*4358.5453);}
 float noise(vec2 p){vec2 f=fract(p);f=f*f*(3.-2.*f);p=floor(p);return mix(mix(hash(p),hash(p+vec2(1,0)),f.x),mix(hash(p+vec2(0,1)),hash(p+1.),f.x),f.y);}
 void main(){vec3 d=normalize(v);float h=max(.0,d.y);
-vec3 c=mix(vec3(.88,.94,.99),vec3(.085,.405,.754),1.-exp(-4.7*h));
-vec2 p=d.xz/(.05+h)*2.7+clock*.005;
+vec3 c=mix(vec3(.93,.956,.98),vec3(.055,.319,.592),1.-exp(-5.4*h));
+vec2 p=d.xz/(.05+h)*2.7+clock*.005; p.x*=.64;
 float n=0.,a=.52;for(int i=0;i<6;i++){n+=noise(p)*a;p=p*2.09+3.;a*=.51;}
 c=mix(c,vec3(.997,.992,.99),smoothstep(.49,.79,n)*smoothstep(.01,.14,h)*.8);
 float sun=max(0.,dot(d,normalize(vec3(-.8,.46,.35))));c+=vec3(.55,.37,.15)*pow(sun,14.);
@@ -1577,20 +1577,46 @@ for (let [id, pts] of mountain.lifts) {
       brush(liftDist, mix(x, a, j / n), mix(z, b, j / n), 4);
   }
 }
-const grain = canvasTex(512, 512, (c, w, h) => {
-  let im = c.createImageData(w, h);
-  for (let i = 0; i < w * h * 4; i += 4) {
-    let k = 200 + rand() * 55;
-    im.data.set([k, k, k, 255], i);
+// A tileable field of ridged noise breaks up the uniform DEM shading.
+// Modulate reflected light only, leaving the mapped heights untouched.
+function alpineMap() {
+  const n = 512, data = new Float32Array(n*n);
+  for(let size=4;size<=512;size*=2) {
+    const grid=Float32Array.from({length:size*size},()=>rand()-.5);
+    for(let y=0;y<n;y++) {
+      const v=y*size/n, j=Math.floor(v), b=v-j;
+      for(let x=0;x<n;x++) {
+        const u=x*size/n, i=Math.floor(u), a=u-i;
+        const left=i, right=(i+1)%size, top=j*size, low=((j+1)%size)*size;
+        const f=mix(mix(grid[top+left],grid[top+right],a),
+          mix(grid[low+left],grid[low+right],a),b);
+        data[x+y*n] += (Math.abs(f)-.16)*Math.pow(4/size,.32);
+      }
+    }
   }
-  c.putImageData(im, 0, 0);
-  for (let i = 0; i < 1700; i++) {
-    c.fillStyle = "rgba(255,255,255,.19)";
-    c.fillRect(rand() * w, rand() * h, rand() * 20, rand() * 8);
-  }
-});
-grain.wrapS = grain.wrapT = T.RepeatWrapping;
-grain.anisotropy = 4;
+  const map=canvasTex(n,n,(c)=>{
+    const im=c.createImageData(n,n);
+    for(let k=0;k<data.length;k++){
+      const value=clamp(.54+data[k]*1.35+rand()*.135,0,1);
+      im.data.set([123+132*value,137+118*value,151+104*value,255],4*k);
+    }
+    c.putImageData(im,0,0);
+  });
+  map.wrapS=map.wrapT=T.RepeatWrapping;
+  const mat=new T.MeshBasicMaterial({map,vertexColors:true});
+  mat.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace("#include <map_fragment>",`
+      vec2 p=vMapUv;
+      vec3 ridge=texture2D(map,p).rgb;
+      vec3 rock=texture2D(map,mat2(.71,.71,-.71,.71)*p*6.23).rgb;
+      float snow=smoothstep(.55,.94,vColor.r);
+      vec3 detail=(ridge*.61+rock*.39)*1.36;
+      diffuseColor.rgb*=mix(detail,vec3(1.),snow*.86);
+    `);
+  };
+  return mat;
+}
+const terrainMat=alpineMap();
 function terrain(n, scale, far) {
   const pos = [],
     idx = [],
@@ -1605,26 +1631,26 @@ function terrain(n, scale, far) {
         local = Math.max(Math.abs(x), Math.abs(z)) < extent - 20;
       let dx = (raw(x + 15, z) - raw(x - 15, z)) / 30,
         dz = (raw(x, z + 15) - raw(x, z - 15)) / 30;
-      let light = clamp(0.52 + dx * 0.92 - dz * 0.53, 0.04, 1),
+      let light = clamp(0.49 + dx * 1.42 - dz * 0.78, 0.04, 1),
         snow = local
           ? clamp((6 - Math.sqrt(dist[index(x, z)])) * 0.7, 0, 1)
           : 0;
       let band =
         Math.sin(x * 0.077 + z * 0.021 + 2 * Math.sin(z * 0.05)) * 0.025 +
         rand() * 0.08;
-      let col = new T.Color(0x39475a)
-        .lerp(new T.Color(0xb6ac9e), light * light)
-        .multiplyScalar(0.67 + band * 2);
+      let col = new T.Color(0x293f55)
+        .lerp(new T.Color(0xc0b6a6), light * light)
+        .multiplyScalar(0.73 + band * 2);
       if (!local)
         col.lerp(
           new T.Color(0xd6e1ec),
-          clamp((y - 230) * 0.001 + band * 1.9, 0, 0.72),
+          clamp((y - 150) * 0.0008 + band * 1.2, 0, 0.46),
         );
-      else col.lerp(new T.Color(0xbecfdd), 0.12 + band * 1.8);
+      else col.lerp(new T.Color(0xbecfdd), 0.08 + band * 1.4);
       col.lerp(new T.Color(0xeaf6ff), snow);
       colors.push(col.r, col.g, col.b);
       pos.push(x, y - (far ? 2 : 0), z);
-      uv.push(x / 35, z / 35);
+      uv.push((x + y*.75) / 552, (z - y*.44) / 731);
       if (
         i &&
         j &&
@@ -1640,7 +1666,7 @@ function terrain(n, scale, far) {
   let obj = mesh(
     scene,
     g,
-    new T.MeshBasicMaterial({ map: grain, vertexColors: true }),
+    terrainMat,
   );
   obj.userData.initial = g.attributes.position.array.slice();
   return obj;
@@ -1681,7 +1707,8 @@ Object.assign(sun.shadow.camera, {
 });
 sun.shadow.camera.updateProjectionMatrix();
 sun.shadow.mapSize.set(768, 768);
-sun.shadow.bias = -0.0005;
+sun.shadow.bias = -0.00018;
+sun.shadow.normalBias = .004;
 function frame(s) {
   const at = clamp(s, 0, run.length),
     p = run.at(at),
@@ -1698,16 +1725,60 @@ function point(s, x = 0, h = 0) {
   let f = frame(s);
   return f.p.addScaledVector(f.right, x).addScaledVector(f.up, h);
 }
+// Bake a strip in piste coordinates for the static shadows. Keep the
+// high-resolution moving shadow map centred on the rider.
+function snowLightMap() {
+  const map = canvasTex(512,4096,(c,w,h)=>{
+    c.fillStyle="white";
+    c.fillRect(0,0,w,h);
+    c.translate(w/2,h);
+    c.scale(w/64,-h/run.length);
+    // Overlapping carve marks run along the slope independently of corduroy.
+    for(let i=0;i<42;i++){
+      const x=rand()*44-22, period=6+rand()*15, phase=rand()*7;
+      const amplitude=1+rand()*4;
+      c.beginPath();
+      for(let s=0;s<=run.length+2;s+=1.8) {
+        const lateral=x+amplitude*Math.sin(s/period+phase)+2*Math.cos(s/43+phase);
+        c.lineTo(lateral,s);
+      }
+      c.strokeStyle="rgba(128,161,192,.19)";
+      c.lineWidth=.055+rand()*.11;
+      c.stroke();
+    }
+  });
+  map.repeat.set(7/64,7/run.length);
+  map.offset.x=.5;
+  map.anisotropy=4;
+  return map;
+}
+function treeShade(map,x,z,h,s) {
+  const {p,right,dir}=frame(s);
+  const dx=x-p.x,dz=z-p.z;
+  const u=right.x*dx+right.z*dz;
+  const v=s+dx*dir.x+dz*dir.z;
+  const across=(10*right.x-4.5*right.z)/8;
+  const along=(10*dir.x-4.5*dir.z)/8;
+  if(Math.abs(u+h*across)>pisteWidth(s)+6) return;
+  const c=map.image.getContext("2d");
+  c.save();
+  c.transform(along,-across,-across,-along,u+across*h,v+along*h);
+  c.globalAlpha=.51;
+  c.drawImage(fir.material.map.image,-h*.29,0,h*.58,h);
+  c.restore();
+}
+
 function selectTrack(r) {
   if (decor) {
     let mats = new Set();
     decor.traverse((o) => {
-      if (o.geometry) o.geometry.dispose();
-      if (o.material) mats.add(o.material);
+      if (o.geometry && o.geometry !== fir.geometry && o.geometry !== deciduous.geometry) o.geometry.dispose();
+      if (o.material && o.material !== fir.material && o.material !== deciduous.material) mats.add(o.material);
       if (o.isInstancedMesh) o.dispose();
     });
     mats.forEach((m) => {
-      if (m.map && m.map !== grain) m.map.dispose();
+      if (m.map) m.map.dispose();
+      if (m.lightMap) m.lightMap.dispose();
       m.dispose();
     });
     scene.remove(decor);
@@ -1812,7 +1883,7 @@ function selectTrack(r) {
       a.y += edge * (0.36 + rand() * 0.5) - edge ** 10 * 2.6;
       pos.push(...a.toArray());
       uv.push(x / 7, s / 7);
-      let shade = 1 - edge * 0.32 - rand() * 0.025 + Math.sin(x * 1.8) * 0.009;
+      let shade = 1 - edge * 0.39 - rand() * 0.036 + Math.sin(x * 1.8) * 0.009;
       if (run.id === "4C") {
         // Cool the bank under the trees, leaving a brighter groomed centre.
         const margin = widthAtRow - Math.abs(x);
@@ -1821,7 +1892,7 @@ function selectTrack(r) {
         const blue = (1 - T.MathUtils.smoothstep(margin, -3, 5 + 7 * stand)) *
           shadeSide * (0.22 + 0.32 * stand);
         const pitch = -frameDir.y;
-        shade *= 0.92 + pitch * 0.23 - 0.05 * Math.cos(s / 49);
+        shade *= 0.90 + pitch * 0.34 - 0.053 * Math.cos(s / 49);
         colors.push(shade * (0.94 - blue), shade * (0.98 - blue * 0.64), shade * (1.06 - blue * 0.24));
       } else colors.push(shade * 0.92, shade * 0.97, shade);
       if (i && j)
@@ -1829,10 +1900,10 @@ function selectTrack(r) {
     }
   }
   let groom = canvasTex(1024, 1024, (c, w, h) => {
-    c.fillStyle = "#f5faff";
+    c.fillStyle = "#f6faff";
     c.fillRect(0, 0, w, h);
     for (let i = 0; i < w; i += 6) {
-      c.fillStyle = "#aac4dd59";
+      c.fillStyle = "#9cb6d044";
       c.fillRect(i, 0, 1.8, h);
       c.fillStyle = "#fff";
       c.fillRect(i + 2, 0, 1.5, h);
@@ -1841,14 +1912,17 @@ function selectTrack(r) {
       c.fillStyle = rand() < 0.5 ? "#b3cce735" : "#ffffff99";
       c.fillRect(rand() * w, rand() * h, rand() * 4, rand() * 11);
     }
-    for (let i = 0; i < 12; i++) {
-      let x = rand() * w;
-      c.strokeStyle = "#9eb8d32a";
-      c.lineWidth = 1 + rand() * 5;
-      c.beginPath();
-      c.moveTo(x, 0);
-      c.bezierCurveTo(x + 400, 300, x - 400, 724, x, h);
-      c.stroke();
+    // Fine snow grains, shallow ruts and reflected highlights.
+    const pixels=c.getImageData(0,0,w,h);
+    for(let i=0;i<pixels.data.length;i+=4) {
+      const grain=(rand()-.42)*27;
+      for(let j=0;j<3;j++) pixels.data[i+j]+=grain;
+    }
+    c.putImageData(pixels,0,0);
+    for(let i=0;i<60;i++) {
+      const x=rand()*w,z=rand()*h;
+      c.fillStyle=rand()<.5?"#ffffff60":"#879eba2b";
+      c.fillRect(x,z,.6+rand()*2,rand()*88);
     }
   });
   groom.wrapS = groom.wrapT = T.RepeatWrapping;
@@ -1858,13 +1932,15 @@ function selectTrack(r) {
     geo(pos, idx, colors, uv),
     new T.MeshBasicMaterial({
       map: groom,
+      lightMap: snowLightMap(),
+      lightMapIntensity: PI,
       vertexColors: true,
       side: T.DoubleSide,
     }),
   );
   let sm = new T.ShadowMaterial({
-    color: 0x375686,
-    opacity: 0.44,
+    color: 0x426599,
+    opacity: 0.52,
     side: T.DoubleSide,
     depthWrite: false,
     polygonOffset: true,
@@ -1902,63 +1978,72 @@ function batch(g, m) {
     groups.get(k).push([o.matrix.clone(), new T.Color(col)]);
   };
 }
+// Each canopy uses three intersecting vertical planes. Paint needles and
+// snow-laden branch tips once, then instance the geometry along the slope.
+function canopy(evergreen) {
+  const map = canvasTex(512, 1024, (c, w, h) => {
+    c.lineCap = "round";
+    function twig(x,y,u,v,width,color) {
+      c.strokeStyle = color;
+      c.lineWidth = width;
+      c.beginPath();
+      c.moveTo(x,y);
+      c.lineTo(u,v);
+      c.stroke();
+    }
+    for(let i=0;i<100;i++)
+      twig(256, h-i*10,256,h-i*10-11, 13-i*.12,"#493c37");
+    const boughs = evergreen ? 139 : 46;
+    for(let i=0;i<boughs;i++) {
+      const t = rand()**1.12;
+      const y = 18 + t*(evergreen ? 860 : 788);
+      const side = i%2 ? 1 : -1;
+      const span = (4+209*t**.88)*side*(.48+.52*rand());
+      const fall = (evergreen ? rand()*.44+.12 : rand()*.32-.65)*Math.abs(span);
+      const shade = rand()*.32+.38*(1-t)+.14+(side<0?.17:0);
+      const needles = shade < .41 ? "#152933" : shade < .63 ? "#213b41" : "#365052";
+      let lastX=256, lastY=y;
+      for(let j=1;j<=24;j++){
+        const f=j/24;
+        const x=256+span*f, v=y+fall*f-18*f**5+rand()*4;
+        twig(lastX,lastY,x,v,1+(1-f)*(evergreen?7:3),evergreen?needles:"#574946");
+        lastX=x;lastY=v;
+        const len=(1-f*.78)*(14+rand()*42)*(.38+.72*t);
+        if(evergreen) {
+          const end=x+side*len*.58;
+          twig(x,v,end,v+len,4+rand()*6,needles);
+          for(let k=0;k<6;k++) {
+            const b=rand();
+            twig(mix(x,end,b),v+b*len,mix(x,end,b)+side*(rand()-.22)*15,v+b*len+rand()*16,2.7,needles);
+          }
+          if(rand()<shade*.87)
+            twig(x-2,v-1,x+side*(4+rand()*12),v+rand()*7-5,2+rand()*6,
+              shade>.68?"#cedce5":"#829ba9");
+        } else {
+          const end=x+side*(rand()-.16)*len;
+          twig(x,v,end,v-len,1.9,"#564946");
+          twig(end,v-len,end+side*(rand()-.6)*18,v-len-13,1.4,"#5d514e");
+        }
+      }
+    }
+  });
+  const material = new T.MeshBasicMaterial({
+    map, side:T.DoubleSide, alphaTest:evergreen?.37:.18, alphaToCoverage:true
+  });
+  const pos=[], indices=[], uv=[];
+  for(let i=0;i<3;i++) {
+    const x=Math.cos(i*PI/3)*.31, z=Math.sin(i*PI/3)*.31, k=4*i;
+    pos.push(-x,0,-z,x,0,z,x,1,z,-x,1,-z);
+    uv.push(0,0,1,0,1,1,0,1);
+    indices.push(k,k+1,k+2,k,k+2,k+3);
+  }
+  return {geometry:geo(pos,indices,null,uv),material};
+}
+const fir = canopy(true), deciduous = canopy(false);
 function forest(min, ground, best) {
   const waltz = run.id === "4C";
-  let pos = [],
-    colors = [];
-  for (let k = 0; k < 7; k++) {
-    let h = 0.16 + k * 0.114,
-      r = 0.21 - k * 0.017;
-    for (let j = 0; j < 9; j++) {
-      let a = (j * 2 * PI) / 9,
-        b = a + (2 * PI) / 9,
-        t = r * (0.78 + rand() * 0.4);
-      pos.push(
-        0,
-        h + 0.25,
-        0,
-        Math.sin(a) * t,
-        h - rand() * 0.08,
-        Math.cos(a) * t,
-        Math.sin(b) * r,
-        h - 0.04,
-        Math.cos(b) * r,
-      );
-      let c = new T.Color(k > 5 ? 0x7a8882 : 0x314c4b).multiplyScalar(
-        0.5 + rand() * 0.85,
-      );
-      for (let f of [1.8, 0.7, 0.8]) colors.push(c.r * f, c.g * f, c.b * f);
-    }
-  }
-  let conifer = batch(
-      geo(pos, null, colors),
-      new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }),
-    ),
-    trunk = batch(
-      new T.CylinderGeometry(0.18, 0.66, 1, 5),
-      new T.MeshLambertMaterial({ color: 0x68514a }),
-    );
-  let branches = [];
-  for (let k = 0; k < 36; k++) {
-    let y = 0.22 + k * 0.021,
-      a = k * 2.4,
-      r = (1 - y) * (0.15 + 0.21 * rand());
-    branches.push(
-      0,
-      y,
-      0,
-      r * Math.cos(a),
-      y + 0.09,
-      r * Math.sin(a),
-      0,
-      y + 0.036,
-      0,
-    );
-  }
-  let larch = batch(
-    geo(branches),
-    new T.MeshBasicMaterial({ color: 0x765d4e, side: T.DoubleSide }),
-  );
+  const conifer=batch(fir.geometry,fir.material);
+  const larch=batch(deciduous.geometry,deciduous.material);
   for (let i = 0; i < 83000; i++) {
     let x = rand() * 2240 - 1120,
       z = rand() * 2630 - 1140,
@@ -1977,32 +2062,34 @@ function forest(min, ground, best) {
       continue;
     const stand = waltz && d < 75 ** 2 ? waltzTreeStand(x, z, best[k]) : null;
     if (stand !== null && rand() > stand) continue;
-    let y = ground(x, z) - 1.55,
+    let y = ground(x, z) - .95,
       h = 5 + rand() * 8,
       rot = rand() * 6;
     let pine = rand() < (stand ?? (0.54 + 0.31 * Math.sin(x / 46 + z / 35)));
-    trunk(x, y + h * 0.49, z, 0.28, h, 0.28, rot);
+
+    if (pine && d < 46 ** 2) treeShade(piste.material.lightMap,x,z,h,best[k]);
     if (pine)
       conifer(
         x,
         y,
         z,
-        h * 0.83,
+        h * (.75+.22*rand()),
         h,
-        h * 0.83,
+        h * (.75+.22*rand()),
         rot,
         rand() < 0.5 ? 0xadbdbe : 0xffffff,
       );
     else if (d < 190 ** 2) larch(x, y, z, h, h, h, rot);
   }
-  trunk();
+
   conifer();
   larch();
   // Winter stands on the opposing hills. Low detail trees stay outside the riding corridor.
-  const woods = batch(
-    new T.ConeGeometry(0.5, 1, 4, 1, true),
-    new T.MeshLambertMaterial({ color: 0xffffff }),
-  );
+  const distant=batch(fir.geometry,fir.material);
+  function woods(x,y,z,w,h,d,rot,color) {
+    if(x===undefined) return distant();
+    distant(x,y-h*.45,z,w*1.6,h,d*1.6,rot,color);
+  }
   for (let k = 0; k < 1900; k++) {
     let a = rand() * 2880 - 1440,
       b = rand() * 2880 - 1440;
@@ -2034,7 +2121,7 @@ function forest(min, ground, best) {
         h,
         h * 0.39,
         rand() * PI,
-        rand() < 0.42 ? 0x3b514f : 0x735f51,
+        rand() < 0.52 ? 0xaabaca : 0xe2d5cc,
       );
     }
   }
@@ -2053,7 +2140,7 @@ function forest(min, ground, best) {
                 waltzClearing(x, v)) continue;
             const h = 7 + rand() * 7;
             woods(x, ground(x, v) + h * 0.27, v, h * 0.53, h, h * 0.53,
-              rand() * PI, rand() < 0.75 ? 0x294440 : 0x466059);
+              rand() * PI, rand() < 0.75 ? 0xafc3c6 : 0xeef1f6);
           }
         }
       }
@@ -2375,7 +2462,7 @@ function updateWorld(t) {
   sky.position.copy(cam.position);
   sky.material.uniforms.clock.value = t;
   sun.target.position.copy(rider.position);
-  sun.position.copy(rider.position).add(new V(-9, 10, 3.5));
+  sun.position.copy(rider.position).add(new V(-10, 8, 4.5));
   for (const o of decor.userData.landmarks || []) {
     o.visible = o.userData.skyline || o.position.distanceToSquared(cam.position) < 430 ** 2;
   }
@@ -2391,25 +2478,168 @@ function updateWorld(t) {
     }
   }
 }
-</script><script>const rider = group(),
-  spin = group(rider),
-  body = group(spin),
-  head = group(body);
-const ink = 0x101c2a,
-  slate = 0x25354a,
-  coat = 0xff4c0c,
-  light = 0xff762c,
-  ice = 0xebf4f7,
-  cyan = 0x49eed5;
-function tube(p, col, top, btm, len) {
-  return mesh(p, new T.CylinderGeometry(top, btm, len, 16), col);
+</script><script>"use strict";
+const rider = group(), spin = group(rider), body = group(spin), head = group(body);
+const graphite = 0x1b212a, bootBlack = 0x141820;
+const finishMaterial = (color, roughness = 0.74, metalness = 0) =>
+  new T.MeshStandardMaterial({ color, roughness, metalness });
+
+// Use continuous sections for cloth, footwear and helmet. Each row gives
+// height, front-to-back radius, lateral radius and optional centre offset.
+function section(parent, material, profile, wrinkle = 0, count = 48) {
+  const pos = [], idx = [], colors = [], uv = [];
+  const bottom = profile[0][0], height = profile.at(-1)[0] - bottom;
+  for (const [j, [y, rx, rz, cx = 0]] of profile.entries()) {
+    const t = (y - bottom) / height;
+    for (let i = 0; i <= count; i++) {
+      const a = i / count * 2 * PI, x = Math.cos(a), z = Math.sin(a);
+      const drape = Math.sin(5*a + t*6) * 0.46 + Math.cos(9*a - t*4) * 0.27 +
+        Math.sin(27*t + 4*z + Math.sin(3*a)) * (0.35 + 0.24*x);
+      const r = 1 + wrinkle * drape;
+      // Raise the front of a long jacket over the flexed thighs.
+      const hem = parent===body && bottom<-.12 && height>.6 ?
+        .122*Math.max(0,-x)**.4*(1-t)**5 : 0;
+      pos.push(cx + x*rx*r, y + hem + wrinkle * (0.15*Math.sin(a*3 + 2*t) + 0.12*z), z*rz*r);
+      uv.push(i/count, t);
+      const ao = 1 - wrinkle * (1.7 - drape * 2 + 3 * t ** 5);
+      colors.push(ao, ao, ao);
+      const k = j*(count+1) + i;
+      if (i && j) idx.push(k-count-2,k-1,k, k-count-2,k,k-count-1);
+    }
+  }
+  const mat = material.isMaterial ? material : finishMaterial(material);
+  mat.vertexColors = true;
+  return mesh(parent, geo(pos, idx, colors, uv), mat);
 }
-function segment(obj, a, b) {
-  obj.position.copy(a).lerp(b, 0.5);
-  let dir = b.clone().sub(a);
-  obj.scale.y = dir.length() + 0.045;
-  obj.quaternion.setFromUnitVectors(new V(0, 1, 0), dir.normalize());
+function piping(parent, color, radius, points) {
+  const path = new T.CatmullRomCurve3(points.map(p => new V(...p)));
+  return mesh(parent, new T.TubeGeometry(path, points.length * 3, radius, 6), color);
 }
+function stroke(c, col, width, ...points) {
+  c.beginPath();
+  points.forEach(([u,v]) => c.lineTo(u,v));
+  c.strokeStyle = col;
+  c.lineWidth = width;
+  c.stroke();
+}
+function emblem(c, u, v, size) {
+  c.save();
+  c.translate(u,v);
+  c.scale(size,size);
+  stroke(c,"#faf6f1",0.085,[-.54,.22],[-.19,-.27],[-.075,-.09]);
+  stroke(c,"#faf6f1",0.085,[-.25,.22],[.08,-.27],[.43,.22],[.02,.22],[.1,.085]);
+  c.restore();
+}
+function textile(paint) {
+  const map = canvasTex(1024,512,(c,w,h)=>{
+    paint(c,w,h);
+    const pixels = c.getImageData(0,0,w,h);
+    for(let i=0;i<pixels.data.length;i+=4) {
+      const grain = (rand() - 0.5) * 13 + ((i/4)%3 === 0 ? 2 : -1);
+      for(let j=0;j<3;j++) pixels.data[i+j] += grain;
+    }
+    c.putImageData(pixels,0,0);
+  });
+  map.anisotropy = 4;
+  return new T.MeshStandardMaterial({map, roughness:0.85, vertexColors:true});
+}
+const jacketMat = textile((c,w,h)=>{
+  c.fillStyle="#f35715";
+  c.fillRect(0,0,w,h);
+  c.fillStyle="#232c34";
+  c.beginPath();
+  [[0,190],[224,137],[355,95],[512,118],[669,95],[800,137],[1024,190],[1024,0],[0,0]].forEach(p=>c.lineTo(...p));
+  c.fill();
+  c.fillRect(0,492,w,20);
+  for (let s of [-1,1]) {
+    const pt = (x,y)=>[512+s*x,y];
+    stroke(c,"#a33415",2,pt(206,490),pt(185,283),pt(205,164));
+    stroke(c,"#171e24",11,pt(64,418),pt(112,298));
+    stroke(c,"#79635c",2,pt(64,418),pt(112,298));
+    stroke(c,"#18242d",6,pt(110,296),pt(110,322));
+    stroke(c,"#ff9659",1.5,pt(80,421),pt(127,294));
+    stroke(c,"#76828b",2,pt(102,11),pt(150,56),pt(204,148));
+    stroke(c,"#b5390c",2,pt(0,238),pt(146,220));
+  }
+  stroke(c,"#22272c",14,[512,0],[512,506]);
+  stroke(c,"#82746c",2,[512,0],[512,499]);
+  stroke(c,"#452319",9,[448,152],[448,226]);
+  stroke(c,"#dad7ce",3,[448,154],[448,174]);
+  emblem(c,585,180,52);
+  for(let x of [0,w]) emblem(c,x,264,121);
+});
+section(body,jacketMat,[
+  [-.127,.105,.18],[-.122,.194,.25,-.016],[-.108,.197,.253,-.016],[-.08,.191,.246,-.015],
+  [-.047,.185,.245,-.01],[-.017,.185,.242],[.013,.17,.233],[.041,.18,.241],
+  [.086,.174,.235],[.129,.164,.227],[.174,.16,.22],[.23,.164,.223],
+  [.301,.172,.229],[.35,.172,.239],[.4,.169,.25],[.445,.151,.244],
+  [.483,.141,.215],[.521,.112,.137],[.531,.068,.079]
+],.055,64);
+section(body,graphite,[[-.179,.05,.12],[-.126,.143,.201],[-.04,.158,.207],[.05,.129,.19]],.04);
+// Folded hood, wind collar and neck gaiter.
+const hood = group(body);
+hood.position.set(.128,.405,0);
+hood.rotation.z=-.37;
+section(hood,0xe7490b,[[-.079,.032,.045],[-.044,.087,.14],[.004,.112,.188],
+  [.04,.121,.195],[.076,.119,.186],[.092,.126,.192],[.117,.104,.17],[.12,.055,.091]],.08);
+section(body,graphite,[[.434,.157,.151,-.025],[.476,.168,.163,-.025],[.49,.163,.161,-.028],
+  [.515,.161,.155,-.027],[.576,.149,.14,-.023],[.584,.145,.14,-.022],[.586,.098,.09]],.025);
+section(body,0x10161d,[[.47,.096,.1],[.61,.088,.089,-.035],[.68,.095,.085,-.025]]);
+head.position.set(-.073,.535,0);
+section(head,0x1c232d,[[-.036,.056,.057,-.044],[-.009,.10,.087,-.035],
+  [.031,.111,.098,-.027],[.096,.124,.108,-.012],[.168,.102,.096]],.02);
+section(head,finishMaterial(0x262e37,.44),[[.062,.114,.117,.022],[.09,.135,.132,.013],
+  [.136,.144,.136,.007],[.174,.141,.135,.01],[.207,.128,.122,.011],[.238,.101,.101,.014],
+  [.258,.065,.068,.011],[.267,.036,.039,.01],[.27,0,0,.01]],0,64);
+section(head,0x0c1119,[[.134,.145,.133],[.142,.154,.136,-.006],[.15,.145,.136]]);
+const strap = textile((c,w,h)=>{
+  c.fillStyle="#0d131c";c.fillRect(0,0,w,h);
+  c.fillStyle="#343b42";c.fillRect(0,22,w,16);c.fillRect(0,h-44,w,16);
+  c.scale(1,9);
+  for(const x of [212,812]) emblem(c,x,29,62);
+});
+section(head,strap,[[.083,.147,.137,.008],[.089,.149,.14,.008],[.127,.149,.14,.008],[.132,.147,.138,.008]]);
+for (const s of [-1,1]){
+  ball(head,bootBlack,.02,.048,s*.114,.06,.075,.025);
+  for (let j=0;j<3;j++) {
+
+    piping(head,0x0e161e,.004,[[.01,.235-j*.011,s*(.081+j*.014)],[-.038,.229-j*.012,s*(.078+j*.013)],[-.069,.211-j*.011,s*(.071+j*.012)]]);
+  }
+  piping(head,0x0f1318,.009,[[.055,.095,.13*s],[.026,.004,.118*s],[-.046,-.019,.083*s]]);
+}
+// Curved visor with a mirrored alpine horizon. The world-space reflection
+// follows the wearer when the head turns or the board spins.
+function visor(scale, mat) {
+  const pos=[], idx=[];
+  for(let j=0;j<=12;j++) for(let i=0;i<=48;i++){
+    const t=(i-24)/24, a=t*1.34, v=j/6-1, corner=Math.pow(1-Math.abs(t)**8,.3);
+    const y=.092+.048*v*corner+.029*Math.exp(-t*t*28)*Math.max(0,-v);
+    const r=scale*(1-.041*v*v);
+    pos.push(-.021-.148*Math.cos(a)*r,y,.141*Math.sin(a)*r);
+    const k=j*49+i;
+    if(i&&j) idx.push(k-50,k-49,k,k-50,k,k-1);
+  }
+  return mesh(head,geo(pos,idx),mat);
+}
+ball(head,0x141921,-.066,.092,0,.097,.060,.131);
+const rim=visor(1,new T.MeshStandardMaterial({color:0x101318,side:T.DoubleSide}));
+rim.scale.set(1,1.21,1.05);rim.position.y=-.019;
+visor(1.034,new T.ShaderMaterial({
+  side:T.DoubleSide,
+  vertexShader:`varying vec3 n,p;
+  void main(){n=mat3(modelMatrix)*normal;p=(modelMatrix*vec4(position,1.)).xyz;
+  gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
+  fragmentShader:`varying vec3 n,p;
+  void main(){
+    vec3 r=reflect(normalize(p-cameraPosition),normalize(n));
+    float a=atan(r.x,r.z), h=r.y;
+    float m=.04*sin(15.*a)+.02*sin(37.*a)+.007*sin(104.*a);
+    vec3 c=mix(vec3(.50,.93,1.),vec3(.025,.12,.45),smoothstep(0.,.72,h));
+    if(h<m) c=mix(vec3(.045,.09,.19),vec3(.04,.59,.82),smoothstep(.03,.75,m-h));
+    if(h<m && h>m-.018-.022*sin(19.*a)) c=vec3(.06,.32,.56);
+    c+=vec3(.94)*pow(max(0.,dot(r,normalize(vec3(-.9,1.,.35)))),180.);
+    gl_FragColor=vec4(c,1.);}`
+}));
 function deck(offset, col) {
   let pts = [],
     uv = [],
@@ -2430,13 +2660,13 @@ function deck(offset, col) {
     new T.MeshStandardMaterial({ color: col, side: T.DoubleSide }),
   );
 }
-let board = deck(0.009, 0xffffff);
+let board = deck(0.005, 0xffffff);
 deck(0, 0x030e16);
-deck(-0.012, 0x0eeee2);
+deck(-0.006, 0x295c63);
 board.material.map = canvasTex(256, 1024, (c, w, h) => {
   c.fillStyle = "#0b1f2d";
   c.fillRect(0, 0, w, h);
-  c.fillStyle = "#21e3c4";
+  c.fillStyle = "#57b8b5";
   c.fillRect(0, 0, w, 196);
   c.fillRect(0, 833, w, 220);
   c.font = "italic 900 145px Arial";
@@ -2447,99 +2677,113 @@ board.material.map = canvasTex(256, 1024, (c, w, h) => {
     c.fillStyle = "#f34219";
   }
 });
-const legs = [],
-  arms = [];
-for (let s of [-1, 1]) {
-  let boot = group(spin);
-  boot.position.set(-0.015, 0.062, s * 0.295);
-  boot.rotation.y = s * 0.26;
-  box(boot, 0x091625, 0, 0.023, 0, 0.326, 0.057, 0.154);
-  ball(boot, ink, -0.035, 0.08, 0, 0.16, 0.074, 0.082);
-  box(boot, slate, 0.043, 0.142, 0, 0.155, 0.19, 0.14);
-  box(boot, cyan, 0.133, 0.111, 0, 0.042, 0.196, 0.161).rotation.z = -0.21;
-  for (let i = 0; i < 2; i++)
-    box(
-      boot,
-      i ? 0x98b8bc : 0x3f5564,
-      -0.119 + 0.088 * i,
-      0.129 + i * 0.035,
-      0,
-      0.04,
-      0.047,
-      0.175,
-    ).rotation.z = 0.45;
-  legs.push({
-    s,
-    shin: tube(spin, slate, 0.109, 0.117, 1),
-    thigh: tube(spin, 0x253348, 0.132, 0.12, 1),
-    knee: ball(spin, slate, 0, 0, 0, 0.124, 0.125, 0.125),
-    cuff: tube(spin, ink, 0.116, 0.123, 1),
-  });
-  arms.push({
-    s,
-    upper: tube(body, coat, 0.111, 0.097, 1),
-    lower: tube(body, light, 0.087, 0.1, 1),
-    elbow: ball(body, coat, 0, 0, 0, 0.105, 0.105, 0.106),
-    hand: ball(body, ink, 0, 0, 0, 0.082, 0.11, 0.071),
-    thumb: ball(body, slate, 0, 0, 0, 0.053, 0.065, 0.047),
-    cuff: tube(body, ink, 0.09, 0.085, 1),
-  });
-}
-ball(body, ink, 0, -0.015, 0, 0.18, 0.144, 0.246);
-function jacket(y, r, l, h, m) {
-  let t = tube(body, m, r, l, h);
-  t.scale.z = 1.31;
-  t.position.y = y;
-  return t;
-}
-jacket(0.045, 0.19, 0.191, 0.085, ink);
-jacket(0.25, 0.201, 0.191, 0.397, coat);
-jacket(0.427, 0.184, 0.207, 0.145, ink);
-ball(body, ink, 0, 0.465, 0, 0.188, 0.084, 0.238);
-for (let s of [-1, 1]) {
-  ball(body, ink, 0, 0.411, s * 0.238, 0.137, 0.129, 0.122);
-  box(body, ink, -0.191, 0.178, s * 0.121, 0.014, 0.17, 0.016).rotation.x =
-    s * 0.42;
-  box(body, ice, -0.197, 0.348, s * 0.105, 0.016, 0.026, 0.112);
-}
-box(body, ink, -0.2, 0.266, 0, 0.015, 0.431, 0.015);
-ball(body, light, 0.137, 0.479, 0, 0.135, 0.138, 0.222);
-ball(body, coat, 0.16, 0.422, 0, 0.115, 0.137, 0.205);
-let logo = mesh(
-  body,
-  new T.PlaneGeometry(0.32, 0.115),
-  label("THAIWOO", "#fa460c", 512, 175),
-  0.199,
-  0.217,
-  0,
-);
-logo.rotation.y = PI / 2;
-head.position.set(-0.035, 0.568, 0);
-ball(head, ink, 0, 0.053, 0, 0.137, 0.161, 0.129);
-ball(head, 0x162335, 0.008, 0.149, 0, 0.161, 0.15, 0.153);
-ball(head, 0x384b60, 0, 0.127, 0, 0.168, 0.048, 0.162);
-ball(head, ink, -0.056, 0.176, 0, 0.169, 0.024, 0.155);
-for (let s of [-1, 1]) {
-  ball(head, ink, 0.026, 0.071, s * 0.128, 0.068, 0.083, 0.039);
-  box(head, ice, 0, 0.125, s * 0.161, 0.079, 0.032, 0.006);
-  box(head, coat, 0.003, 0.125, s * 0.165, 0.027, 0.033, 0.006);
-}
-ball(head, ink, -0.118, 0.101, 0, 0.086, 0.079, 0.161);
-let glass = new T.MeshStandardMaterial({
-  metalness: 0.32,
-  roughness: 0.11,
-  map: canvasTex(128, 256, (c, w, h) => {
-    let g = c.createLinearGradient(0, 0, 0, h);
-    ["#0e3694", "#00b9ff", "#acfaff", "#1b567b", "#202552", "#00eaff"].forEach(
-      (v, i) => g.addColorStop(i * 0.2, v),
-    );
-    c.fillStyle = g;
-    c.fillRect(0, 0, w, h);
-  }),
+const pants = textile((c,w,h)=>{
+  c.fillStyle="#374252";c.fillRect(0,0,w,h);
+  c.fillStyle="#252e3b";c.fillRect(0,460,w,52);
+  for(const x of [255,769]){
+    stroke(c,"#151c27",4,[x,0],[x,512]);
+    c.fillStyle="#232e3d";c.fillRect(x-92,102,184,114);
+    c.fillStyle="#414c59";c.fillRect(x-89,104,178,105);
+    c.fillStyle="#151e29";c.fillRect(x-89,119,178,8);
+    c.fillStyle="#abb1af";c.fillRect(x+61,119,7,16);
+  }
+  stroke(c,"#222b36",4,[380,270],[512,247],[644,270]);
+  stroke(c,"#58626b",2,[388,272],[512,249],[636,272]);
 });
-ball(head, glass, -0.137, 0.106, 0, 0.078, 0.062, 0.15);
-rider.traverse((o) => {
-  if (o.isMesh) o.castShadow = true;
+const sleeves = textile((c,w,h)=>{
+  c.fillStyle="#f35817";c.fillRect(0,0,w,h);
+  c.fillStyle="#27313c";c.fillRect(0,0,w,95);c.fillRect(0,455,w,57);
+  c.fillStyle="#17212a";c.fillRect(0,477,w,19);
+  for(const x of [256,768]){
+    stroke(c,"#c03c0d",3,[x-50,99],[x-12,249],[x-40,454]);
+    c.fillStyle="#252d33";c.fillRect(x,139,124,40);
+    c.fillStyle="#ebe6dc";c.fillRect(x+9,147,32,7);
+    c.fillStyle="#f57934";c.fillRect(x+9,158,32,7);
+  }
+});
+// A ring follows each section of the bent limb. Blending the two bone
+// directions around the joint keeps the outer fabric continuous.
+function garment(parent, leg, side) {
+  const radii = leg ? [.103,.112,.119,.106,.114,.106,.104,.113,.099,.108,.108,.11,.118,.115,.117,.115,.08]
+    : [.057,.066,.071,.076,.074,.083,.092,.086,.086,.092,.095,.096,.102,.101,.09,.068,.016];
+  const rows=48, cols=28, coords=[], uv=[], idx=[], colors=[], offsets=[];
+  for(let j=0;j<=rows;j++){
+    const t=j/rows, k=Math.min(15,Math.floor(t*16)), r=mix(radii[k],radii[k+1],t*16-k);
+    for(let i=0;i<=cols;i++){
+      const a=i*2*PI/cols, u=Math.cos(a), v=Math.sin(a);
+      const wave=Math.sin(a*5+side+t*3)*.37+Math.sin(9*a-7*t)*.18+
+        Math.sin(76*t+3*Math.sin(a*2+t*11)+side*4)*(.22+.38*Math.abs(Math.cos(t*7)))+
+        .25*Math.cos(t*117+3*u+side);
+      const radius=r*(1+wave*.068);
+      offsets.push([u*radius,v*radius*(leg?.91:1),.008*Math.sin(3*a+7*t)*Math.sin(PI*t)]);
+      const ao=(.9+.15*wave)*(1-.28*Math.pow(t,4))*(1-.17*Math.exp(-t*13));
+      colors.push(ao,ao,ao);
+      coords.push(0,0,0);uv.push(i/cols,t);
+      const n=j*(cols+1)+i;
+      if(i&&j)idx.push(n-cols-2,n-1,n,n-cols-2,n,n-cols-1);
+    }
+  }
+  const geometry=geo(coords,idx,colors,uv);
+  const cloth=mesh(parent,geometry,leg?pants:sleeves);
+  cloth.frustumCulled=false;
+  const pos=geometry.attributes.position, axis=new V(), x=new V(), z=new V(), p=new V();
+  pos.setUsage(T.DynamicDrawUsage);
+  return (a,b,c)=>{
+    const lower=b.clone().sub(a), upper=c.clone().sub(b);
+    for(let j=0;j<=rows;j++){
+      const t=j/rows, f=T.MathUtils.smoothstep(t,.34,.66);
+      axis.copy(lower).lerp(upper,f).normalize();
+      x.set(axis.y,-axis.x,0).normalize();
+      z.crossVectors(x,axis);
+      // Round the elbow / knee through a short quadratic blend.
+      const d=t-.5, blend=Math.abs(d)<.13 ? (d+.13)**2/.26 : Math.max(0,2*d);
+      p.copy(a).addScaledVector(lower,2*t-blend).addScaledVector(upper,blend);
+      for(let i=0;i<=cols;i++){
+        const n=j*(cols+1)+i,[u,v,w]=offsets[n];
+        pos.setXYZ(n,p.x+x.x*u+z.x*v+axis.x*w,p.y+x.y*u+z.y*v+axis.y*w,p.z+z.z*v+axis.z*w);
+      }
+    }
+    pos.needsUpdate=true;
+    geometry.computeVertexNormals();
+  };
+}
+const limbs=[];
+for(const s of [-1,1]){
+  const boot=group(spin);
+  boot.position.set(0,.04,s*.286);
+  boot.rotation.y=s*.265;
+  section(boot,bootBlack,[[0,.146,.057],[.009,.16,.066],[.035,.16,.069],[.046,.155,.068]]);
+  section(boot,0x2b3540,[[.041,.155,.068],[.066,.155,.068],[.09,.143,.069],
+    [.106,.127,.067,.014],[.125,.105,.07,.035],[.172,.085,.067,.055],[.241,.074,.06,.053]]);
+  for(let k=0;k<6;k++){
+    const x=-.13+k*.044;
+    box(boot,0x0e141d,x,.014,0,.024,.022,.138);
+  }
+  for(const side of [-1,1]){
+    piping(boot,0x586674,.009,[[.115,.16,side*.067],[.118,.051,side*.077],[.016,.023,side*.075],[-.115,.029,side*.07]]);
+    box(boot,0x4e5963,.026,.103,side*.078,.056,.048,.012).rotation.z=.5;
+    box(boot,0xbac8cc,.018,.107,side*.088,.028,.013,.008).rotation.z=.5;
+  }
+  for(let i=0;i<2;i++){
+    const x=-.111+i*.086,y=.106+i*.046;
+    piping(boot,graphite,.021,[[x+.018,.038,-.071],[x,y-.02,-.062],[x-.015,y+.004,0],[x,y-.02,.062],[x+.018,.038,.071]]);
+    piping(boot,0x929a9f,.004,[[x-.021,y-.02,-.06],[x-.029,y+.02,0],[x-.021,y-.02,.06]]);
+  }
+  const highback=group(boot);
+  highback.position.set(.136,.064,0);
+  highback.rotation.z=-.12;
+  section(highback,0x223c45,[[0,.013,.077],[.13,.021,.077],[.215,.018,.071],[.24,.016,.045],[.242,0,0]]);
+  box(highback,0x6dacaf,.02,.17,0,.004,.013,.118);
+  const hand=group(body);
+  section(hand,0x131b24,[[-.148,.015,.011],[-.14,.035,.026],[-.099,.054,.04],[-.053,.05,.046],
+    [-.02,.045,.041],[.008,.06,.054],[.054,.059,.054]],.03,24);
+  ball(hand,graphite,-.037,-.055,-s*.028,.03,.062,.027).rotation.z=-.42;
+  for(let i=0;i<3;i++) piping(hand,0x303943,.005,[
+    [-.041,-.12+i*.026,s*.014],[0,-.123+i*.026,s*.045],[.037,-.117+i*.026,s*.024]]);
+  limbs.push({s,hand,pant:garment(spin,true,s),sleeve:garment(body,false,s)});
+}
+rider.traverse(o=>{
+  if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}
 });
 const shadow = mesh(
   scene,
@@ -2563,74 +2807,46 @@ function pose(f, yaw, lean, bend, press, air, grab, menu) {
   shadow.rotateX(-PI / 2);
   shadow.position
     .copy(f.p)
-    .addScaledVector(f.up, 0.04)
+    .addScaledVector(f.up, 0.019)
     .addScaledVector(f.right, 0.12);
   shadow.material.opacity = 1 / (1 + air * 1.2);
   rider.position
     .copy(f.p)
     .addScaledVector(
       f.up,
-      air + Math.abs(press) * 0.109 + Math.abs(lean) * 0.045 + 0.009,
+      air + Math.abs(press) * 0.093 + Math.abs(lean) * 0.048 - 0.024,
     );
   spin.rotation.set(press * 0.15 + air * 0.09, yaw, lean * 0.33, "YXZ");
-  let squat = clamp(bend + 0.23 * air + 0.56 * grab, 0, 1),
-    hip = 0.795 - 0.25 * squat;
-  body.position.set(0.038 + 0.078 * squat, hip, press * 0.17);
-  body.rotation.set(
-    -lean * 0.35 - press * 0.22 + grab * 0.48,
-    -0.32 + (menu ? 0.22 : 0),
-    0.14 + squat * 0.57 + grab * 0.34,
-    "YXZ",
-  );
-  head.rotation.y = menu ? -0.61 : -1.08 * Math.tanh(2.7 * Math.cos(yaw));
-  head.rotation.z = -0.18 - 0.36 * squat;
-  for (let { s, thigh, shin, knee, cuff } of legs) {
-    let a = new V(0.014, 0.17, 0.295 * s),
-      b = new V(
-        -0.119 - 0.134 * squat,
-        mix(0.48, 0.344, squat) - s * press * 0.035,
-        s * 0.289 + press * 0.069,
-      ),
-      h = new V(body.position.x, hip, s * 0.131 + press * 0.17);
-    segment(shin, a, b);
-    segment(thigh, b, h);
-    knee.position.copy(b);
-    segment(cuff, a, a.clone().lerp(b, 0.17));
-  }
-  for (let { s, upper, lower, elbow, hand, thumb, cuff } of arms) {
-    let reach = menu
-      ? 0.08
-      : Math.abs(lean) * 0.13 +
-        Math.min(air, 0.75) * 0.18 +
-        Math.abs(press) * 0.12;
-    let a = new V(0, 0.415, s * 0.239),
-      b = new V(
-        -0.034,
-        0.18 + reach * 0.7 + lean * s * 0.09,
-        s * (0.356 + reach * 0.5),
-      ),
-      d = new V(
-        -0.204,
-        -0.012 + reach * 1.35 + lean * s * 0.116,
-        s * (0.413 + reach),
-      );
-    if (s === 1 && grab > 0) {
-      const grip = new V(-0.135, 0.07, 0.018)
-        .sub(body.position)
-        .applyQuaternion(body.quaternion.clone().invert());
-      const elbowGoal = a
-        .clone()
-        .lerp(grip, 0.48)
-        .add(new V(-0.072, 0, 0.105));
-      b.lerp(elbowGoal, grab);
-      d.lerp(grip, grab);
+  const squat=clamp(bend+.10*Math.abs(lean)+.24*air+.45*grab,0,1), breath=.006*Math.sin(elapsed*2.25);
+  const hip=.878-.246*squat+breath;
+  body.position.set(.093+.086*squat,hip,press*.17+(menu?-.055:-lean*.031));
+  body.rotation.set(-lean*.36-press*.24+grab*.55+(menu?.035:0),
+    menu?-.065:-.44+.11*lean,.30+squat*.48+grab*.39,"YXZ");
+  head.rotation.y=menu?-.32+.042*Math.sin(elapsed*.83):-1.02*Math.tanh(2.7*Math.cos(yaw))+.16*lean;
+  head.rotation.z=-.165-.34*squat;
+  for(const {s,hand,pant,sleeve} of limbs){
+    const foot=new V(.039,.18,s*.278);
+    const thigh=new V(.024,-.019,s*.092).applyQuaternion(body.quaternion).add(body.position);
+    const axis=thigh.clone().sub(foot), length=axis.length();
+    axis.normalize();
+    const pole=new V(-1,0,s*.32+lean*.19);
+    pole.addScaledVector(axis,-pole.dot(axis)).normalize();
+    const mid=foot.clone().lerp(thigh,.49).addScaledVector(pole,Math.sqrt(Math.max(.003,.397**2-length**2/4)));
+    pant(foot,mid,thigh);
+    const reach=menu?0:Math.abs(lean)*.19+Math.min(air,1)*.23+Math.abs(press)*.15;
+    const shoulder=new V(.014,.483,s*.193);
+    const elbow=new V(.005+.044*s,.191+reach*.56+lean*s*.083,s*(.32+reach*.44));
+    const wrist=new V(-.226+s*.095,-.033+reach*1.16+lean*s*.147-s*.054,
+      s*(.39+reach)+breath*1.45);
+    if(s===1 && grab>0){
+      const grip=new V(-.14,.099,.015).sub(body.position).applyQuaternion(body.quaternion.clone().invert());
+      elbow.lerp(shoulder.clone().lerp(grip,.48).add(new V(-.09,0,.12)),grab);
+      wrist.lerp(grip,grab);
     }
-    segment(upper, a, b);
-    elbow.position.copy(b);
-    segment(lower, b, d);
-    segment(cuff, b.clone().lerp(d, 0.8), d);
-    hand.position.copy(d);
-    thumb.position.copy(d).add(new V(-0.046, 0.024, -0.04 * s));
+    sleeve(wrist,elbow,shoulder);
+    hand.position.copy(wrist);
+    hand.quaternion.setFromUnitVectors(new V(0,1,0),elbow.clone().sub(wrist).normalize());
+    hand.rotateZ(.12);
   }
 }
 </script><script>let state = "home",
@@ -3260,7 +3476,15 @@ let powder = new T.Points(
   particles,
   new T.PointsMaterial({
     color: 0xffffff,
-    size: 0.058,
+    size: 0.105,
+    map:canvasTex(64,64,(c)=>{
+      const fade=c.createRadialGradient(32,32,1,32,32,32);
+      fade.addColorStop(0,"#fff");
+      fade.addColorStop(.25,"#ffffff95");
+      fade.addColorStop(1,"#ffffff00");
+      c.fillStyle=fade;
+      c.fillRect(0,0,64,64);
+    }),
     transparent: true,
     opacity: 0.83,
     depthWrite: false,
@@ -3527,7 +3751,7 @@ function draw(dt) {
     cam.position
       .copy(f.p)
       .addScaledVector(f.dir, -dis)
-      .addScaledVector(f.right, -g.lean * 0.49);
+      .addScaledVector(f.right, -g.lean * 0.76);
     cam.position.y += ht + g.air * 0.38;
     target.addScaledVector(f.dir, 2.3).addScaledVector(f.right, g.lean * 0.54);
     if (run.id === "4C") {
@@ -3542,6 +3766,7 @@ function draw(dt) {
   }
   cam.updateProjectionMatrix();
   cam.lookAt(target);
+  if (!menu) cam.rotateZ(-.034 * g.lean);
   updateWorld(elapsed);
   renderer.render(scene, cam);
 }
