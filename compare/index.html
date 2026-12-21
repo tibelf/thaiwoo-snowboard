@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>太舞单板滑雪 · 华尔兹画面对比</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #0b1722; color: #f4f8fb; font: 15px/1.5 system-ui, sans-serif }
+  main { width: min(94%, max(760px, 125svh), 1440px); margin: 0 auto; padding: 20px 0 }
+  header, nav, h1, a { display: flex; align-items: center; gap: 10px }
+  header { justify-content: space-between; margin-bottom: 18px }
+  h1 { font-size: clamp(16px, 2.2vw, 22px); margin: 0; letter-spacing: .04em }
+  svg { width: 34px; color: #ff793f }
+  a { color: #0b1722; background: #f3f8ff; border-radius: 24px; padding: 9px 17px;
+      text-decoration: none; font-weight: 700; font-size: 14px }
+  a:hover { background: #ff9460 }
+  figure { margin: 0; position: relative; aspect-ratio: 8/5; user-select: none;
+           border-radius: 12px; overflow: hidden; background: #233749; --cut: 45% }
+  img, input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0 }
+  #old { clip-path: inset(0 calc(100% - var(--cut)) 0 0) }
+  input { opacity: 0; cursor: ew-resize; touch-action: pan-y }
+  figure:focus-within { outline: 3px solid #ff9460; outline-offset: 3px }
+  .line { position: absolute; left: var(--cut); top: 0; height: 100%; width: 2px;
+          translate: -50%; background: white; box-shadow: 0 0 6px #12263a88 }
+  .line::before { content: "↔"; position: absolute; top: 50%; left: 50%; translate: -50% -50%;
+                  width: 42px; text-align: center; border-radius: 50%; font: bold 24px/42px system-ui;
+                  background: white; color: #173049; box-shadow: 0 2px 10px #12263a66 }
+  b { position: absolute; top: 12px; padding: 4px 12px; color: white; background: #12263ade;
+      font-size: 13px; border-radius: 6px }
+  .before { left: 12px }
+  .after { right: 12px }
+  nav { justify-content: center; margin: 20px 0 10px }
+  button { font: inherit; font-weight: 600; background: #1a2c3c; color: #dae8f5;
+           padding: 9px 16px; border: 0; border-radius: 24px; cursor: pointer }
+  button:hover { background: #30465b }
+  button[aria-pressed=true] { color: #101b27; background: #ff874c }
+  p { text-align: center; color: #abc0d1; margin: 0; font-size: 14px }
+  @media (max-width: 580px) {
+    svg { width: 23px }
+    h1, nav { gap: 5px }
+    a, button { font-size: 12px; padding: 9px }
+    p { font-size: 12px }
+  }
+</style>
+<main>
+  <header>
+    <h1><svg viewBox="0 0 36 26" aria-hidden="true"><path d="M2 24L15 3l7 12 5-7 8 16H2Z" fill="none" stroke="currentColor" stroke-width="2.6"/></svg>太舞华尔兹 · 画面对比</h1>
+    <a href="../">进入游戏 ↗</a>
+  </header>
+  <figure>
+    <img id="new" src="after-home.jpg" alt="新版山顶出发">
+    <img id="old" src="before-home.jpg" alt="旧版山顶出发">
+    <b class="before">旧版</b><b class="after">新版</b>
+    <div class="line"></div>
+    <input type="range" aria-label="旧版画面占比" min="0" max="100" value="45">
+  </figure>
+  <nav aria-label="选择对比位置">
+    <button data-spot="home" aria-pressed="true">山顶出发</button>
+    <button data-spot="510" aria-pressed="false">510 m 转弯</button>
+    <button data-spot="1420" aria-pressed="false">1420 m 小镇</button>
+  </nav>
+  <p>左右拖动分界线或按方向键，对比同一位置的游戏截图。</p>
+</main>
+<script>
+  const slider = document.querySelector('input');
+  const figure = document.querySelector('figure');
+  const buttons = document.querySelectorAll('button');
+  function update() {
+    figure.style.setProperty('--cut', slider.value + '%');
+    document.querySelector('.before').hidden = slider.value < 18;
+    document.querySelector('.after').hidden = slider.value > 82;
+  }
+  slider.addEventListener('input', update);
+  for (const button of buttons) {
+    button.addEventListener('click', () => {
+      for (const other of buttons) other.setAttribute('aria-pressed', other === button);
+      const spot = button.dataset.spot;
+      document.querySelector('#new').src = 'after-' + spot + '.jpg';
+      document.querySelector('#old').src = 'before-' + spot + '.jpg';
+      document.querySelector('#new').alt = '新版' + button.textContent;
+      document.querySelector('#old').alt = '旧版' + button.textContent;
+      slider.value = spot === 'home' ? 45 : 32;
+      update();
+    });
+  }
+  update();
+</script>
+</html>

@@ -625,7 +625,15 @@ let powder = new T.Points(
   particles,
   new T.PointsMaterial({
     color: 0xffffff,
-    size: 0.058,
+    size: 0.105,
+    map:canvasTex(64,64,(c)=>{
+      const fade=c.createRadialGradient(32,32,1,32,32,32);
+      fade.addColorStop(0,"#fff");
+      fade.addColorStop(.25,"#ffffff95");
+      fade.addColorStop(1,"#ffffff00");
+      c.fillStyle=fade;
+      c.fillRect(0,0,64,64);
+    }),
     transparent: true,
     opacity: 0.83,
     depthWrite: false,
@@ -892,7 +900,7 @@ function draw(dt) {
     cam.position
       .copy(f.p)
       .addScaledVector(f.dir, -dis)
-      .addScaledVector(f.right, -g.lean * 0.49);
+      .addScaledVector(f.right, -g.lean * 0.76);
     cam.position.y += ht + g.air * 0.38;
     target.addScaledVector(f.dir, 2.3).addScaledVector(f.right, g.lean * 0.54);
     if (run.id === "4C") {
@@ -907,6 +915,7 @@ function draw(dt) {
   }
   cam.updateProjectionMatrix();
   cam.lookAt(target);
+  if (!menu) cam.rotateZ(-.034 * g.lean);
   updateWorld(elapsed);
   renderer.render(scene, cam);
 }

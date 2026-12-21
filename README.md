@@ -46,7 +46,9 @@
 
 ## GitHub Pages 发布
 
-运行 `npm run build:pages` 生成 `_site/`。发布目录只包含自包含的游戏首页、Three.js 许可证、关闭 Jekyll 的标记和源码版本记录。卫星图按需从上游加载，不包含本地缓存或工作区文件。
+运行 `npm run build:pages` 生成 `_site/`。发布目录包含自包含的游戏首页、Three.js 许可证、关闭 Jekyll 的标记、源码版本记录和独立的画面对比页。卫星图按需从上游加载，不包含本地缓存或工作区文件。
+
+[拖动对比华尔兹新旧画面](https://tibelf.github.io/thaiwoo-snowboard/compare/)。对比页使用山顶、510 米和 1420 米处的游戏截图。游戏首页不会加载这些图片。
 
 将 `_site/` 的内容提交到 `gh-pages` 分支根目录。在仓库的 **Settings → Pages** 将 **Source** 设为 **Deploy from a branch**，选择 **gh-pages** 和 **/(root)**，然后保存。Pages 是否可用于当前私有仓库取决于 GitHub 账户方案。发布游戏无需更改仓库可见性。
 

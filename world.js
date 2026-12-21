@@ -26,10 +26,10 @@ function resize() {
 }
 window.onresize = resize;
 resize();
-const sun = new T.DirectionalLight(0xfff2dd, 2.1);
+const sun = new T.DirectionalLight(0xffefd9, 2.76);
 sun.position.set(-0.8, 1, 0.35);
-scene.add(sun, new T.HemisphereLight(0xd8eaff, 0xa6b7ca, 1.85));
-scene.fog = new T.FogExp2(0xb9d1e7, 0.000226);
+scene.add(sun, new T.HemisphereLight(0xd6e7ff, 0xb7cbe4, 1.46));
+scene.fog = new T.FogExp2(0xb1cbe4, 0.000261);
 function group(p = scene) {
   let o = new T.Group();
   p.add(o);
@@ -83,8 +83,8 @@ const sky = mesh(
 float hash(vec2 p){return fract(sin(dot(mod(p,500.),vec2(41.3,289.1)))*4358.5453);}
 float noise(vec2 p){vec2 f=fract(p);f=f*f*(3.-2.*f);p=floor(p);return mix(mix(hash(p),hash(p+vec2(1,0)),f.x),mix(hash(p+vec2(0,1)),hash(p+1.),f.x),f.y);}
 void main(){vec3 d=normalize(v);float h=max(.0,d.y);
-vec3 c=mix(vec3(.88,.94,.99),vec3(.085,.405,.754),1.-exp(-4.7*h));
-vec2 p=d.xz/(.05+h)*2.7+clock*.005;
+vec3 c=mix(vec3(.93,.956,.98),vec3(.055,.319,.592),1.-exp(-5.4*h));
+vec2 p=d.xz/(.05+h)*2.7+clock*.005; p.x*=.64;
 float n=0.,a=.52;for(int i=0;i<6;i++){n+=noise(p)*a;p=p*2.09+3.;a*=.51;}
 c=mix(c,vec3(.997,.992,.99),smoothstep(.49,.79,n)*smoothstep(.01,.14,h)*.8);
 float sun=max(0.,dot(d,normalize(vec3(-.8,.46,.35))));c+=vec3(.55,.37,.15)*pow(sun,14.);
@@ -152,20 +152,46 @@ for (let [id, pts] of mountain.lifts) {
       brush(liftDist, mix(x, a, j / n), mix(z, b, j / n), 4);
   }
 }
-const grain = canvasTex(512, 512, (c, w, h) => {
-  let im = c.createImageData(w, h);
-  for (let i = 0; i < w * h * 4; i += 4) {
-    let k = 200 + rand() * 55;
-    im.data.set([k, k, k, 255], i);
+// A tileable field of ridged noise breaks up the uniform DEM shading.
+// Modulate reflected light only, leaving the mapped heights untouched.
+function alpineMap() {
+  const n = 512, data = new Float32Array(n*n);
+  for(let size=4;size<=512;size*=2) {
+    const grid=Float32Array.from({length:size*size},()=>rand()-.5);
+    for(let y=0;y<n;y++) {
+      const v=y*size/n, j=Math.floor(v), b=v-j;
+      for(let x=0;x<n;x++) {
+        const u=x*size/n, i=Math.floor(u), a=u-i;
+        const left=i, right=(i+1)%size, top=j*size, low=((j+1)%size)*size;
+        const f=mix(mix(grid[top+left],grid[top+right],a),
+          mix(grid[low+left],grid[low+right],a),b);
+        data[x+y*n] += (Math.abs(f)-.16)*Math.pow(4/size,.32);
+      }
+    }
   }
-  c.putImageData(im, 0, 0);
-  for (let i = 0; i < 1700; i++) {
-    c.fillStyle = "rgba(255,255,255,.19)";
-    c.fillRect(rand() * w, rand() * h, rand() * 20, rand() * 8);
-  }
-});
-grain.wrapS = grain.wrapT = T.RepeatWrapping;
-grain.anisotropy = 4;
+  const map=canvasTex(n,n,(c)=>{
+    const im=c.createImageData(n,n);
+    for(let k=0;k<data.length;k++){
+      const value=clamp(.54+data[k]*1.35+rand()*.135,0,1);
+      im.data.set([123+132*value,137+118*value,151+104*value,255],4*k);
+    }
+    c.putImageData(im,0,0);
+  });
+  map.wrapS=map.wrapT=T.RepeatWrapping;
+  const mat=new T.MeshBasicMaterial({map,vertexColors:true});
+  mat.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace("#include <map_fragment>",`
+      vec2 p=vMapUv;
+      vec3 ridge=texture2D(map,p).rgb;
+      vec3 rock=texture2D(map,mat2(.71,.71,-.71,.71)*p*6.23).rgb;
+      float snow=smoothstep(.55,.94,vColor.r);
+      vec3 detail=(ridge*.61+rock*.39)*1.36;
+      diffuseColor.rgb*=mix(detail,vec3(1.),snow*.86);
+    `);
+  };
+  return mat;
+}
+const terrainMat=alpineMap();
 function terrain(n, scale, far) {
   const pos = [],
     idx = [],
@@ -180,26 +206,26 @@ function terrain(n, scale, far) {
         local = Math.max(Math.abs(x), Math.abs(z)) < extent - 20;
       let dx = (raw(x + 15, z) - raw(x - 15, z)) / 30,
         dz = (raw(x, z + 15) - raw(x, z - 15)) / 30;
-      let light = clamp(0.52 + dx * 0.92 - dz * 0.53, 0.04, 1),
+      let light = clamp(0.49 + dx * 1.42 - dz * 0.78, 0.04, 1),
         snow = local
           ? clamp((6 - Math.sqrt(dist[index(x, z)])) * 0.7, 0, 1)
           : 0;
       let band =
         Math.sin(x * 0.077 + z * 0.021 + 2 * Math.sin(z * 0.05)) * 0.025 +
         rand() * 0.08;
-      let col = new T.Color(0x39475a)
-        .lerp(new T.Color(0xb6ac9e), light * light)
-        .multiplyScalar(0.67 + band * 2);
+      let col = new T.Color(0x293f55)
+        .lerp(new T.Color(0xc0b6a6), light * light)
+        .multiplyScalar(0.73 + band * 2);
       if (!local)
         col.lerp(
           new T.Color(0xd6e1ec),
-          clamp((y - 230) * 0.001 + band * 1.9, 0, 0.72),
+          clamp((y - 150) * 0.0008 + band * 1.2, 0, 0.46),
         );
-      else col.lerp(new T.Color(0xbecfdd), 0.12 + band * 1.8);
+      else col.lerp(new T.Color(0xbecfdd), 0.08 + band * 1.4);
       col.lerp(new T.Color(0xeaf6ff), snow);
       colors.push(col.r, col.g, col.b);
       pos.push(x, y - (far ? 2 : 0), z);
-      uv.push(x / 35, z / 35);
+      uv.push((x + y*.75) / 552, (z - y*.44) / 731);
       if (
         i &&
         j &&
@@ -215,7 +241,7 @@ function terrain(n, scale, far) {
   let obj = mesh(
     scene,
     g,
-    new T.MeshBasicMaterial({ map: grain, vertexColors: true }),
+    terrainMat,
   );
   obj.userData.initial = g.attributes.position.array.slice();
   return obj;
@@ -256,7 +282,8 @@ Object.assign(sun.shadow.camera, {
 });
 sun.shadow.camera.updateProjectionMatrix();
 sun.shadow.mapSize.set(768, 768);
-sun.shadow.bias = -0.0005;
+sun.shadow.bias = -0.00018;
+sun.shadow.normalBias = .004;
 function frame(s) {
   const at = clamp(s, 0, run.length),
     p = run.at(at),
@@ -273,16 +300,60 @@ function point(s, x = 0, h = 0) {
   let f = frame(s);
   return f.p.addScaledVector(f.right, x).addScaledVector(f.up, h);
 }
+// Bake a strip in piste coordinates for the static shadows. Keep the
+// high-resolution moving shadow map centred on the rider.
+function snowLightMap() {
+  const map = canvasTex(512,4096,(c,w,h)=>{
+    c.fillStyle="white";
+    c.fillRect(0,0,w,h);
+    c.translate(w/2,h);
+    c.scale(w/64,-h/run.length);
+    // Overlapping carve marks run along the slope independently of corduroy.
+    for(let i=0;i<42;i++){
+      const x=rand()*44-22, period=6+rand()*15, phase=rand()*7;
+      const amplitude=1+rand()*4;
+      c.beginPath();
+      for(let s=0;s<=run.length+2;s+=1.8) {
+        const lateral=x+amplitude*Math.sin(s/period+phase)+2*Math.cos(s/43+phase);
+        c.lineTo(lateral,s);
+      }
+      c.strokeStyle="rgba(128,161,192,.19)";
+      c.lineWidth=.055+rand()*.11;
+      c.stroke();
+    }
+  });
+  map.repeat.set(7/64,7/run.length);
+  map.offset.x=.5;
+  map.anisotropy=4;
+  return map;
+}
+function treeShade(map,x,z,h,s) {
+  const {p,right,dir}=frame(s);
+  const dx=x-p.x,dz=z-p.z;
+  const u=right.x*dx+right.z*dz;
+  const v=s+dx*dir.x+dz*dir.z;
+  const across=(10*right.x-4.5*right.z)/8;
+  const along=(10*dir.x-4.5*dir.z)/8;
+  if(Math.abs(u+h*across)>pisteWidth(s)+6) return;
+  const c=map.image.getContext("2d");
+  c.save();
+  c.transform(along,-across,-across,-along,u+across*h,v+along*h);
+  c.globalAlpha=.51;
+  c.drawImage(fir.material.map.image,-h*.29,0,h*.58,h);
+  c.restore();
+}
+
 function selectTrack(r) {
   if (decor) {
     let mats = new Set();
     decor.traverse((o) => {
-      if (o.geometry) o.geometry.dispose();
-      if (o.material) mats.add(o.material);
+      if (o.geometry && o.geometry !== fir.geometry && o.geometry !== deciduous.geometry) o.geometry.dispose();
+      if (o.material && o.material !== fir.material && o.material !== deciduous.material) mats.add(o.material);
       if (o.isInstancedMesh) o.dispose();
     });
     mats.forEach((m) => {
-      if (m.map && m.map !== grain) m.map.dispose();
+      if (m.map) m.map.dispose();
+      if (m.lightMap) m.lightMap.dispose();
       m.dispose();
     });
     scene.remove(decor);
@@ -387,7 +458,7 @@ function selectTrack(r) {
       a.y += edge * (0.36 + rand() * 0.5) - edge ** 10 * 2.6;
       pos.push(...a.toArray());
       uv.push(x / 7, s / 7);
-      let shade = 1 - edge * 0.32 - rand() * 0.025 + Math.sin(x * 1.8) * 0.009;
+      let shade = 1 - edge * 0.39 - rand() * 0.036 + Math.sin(x * 1.8) * 0.009;
       if (run.id === "4C") {
         // Cool the bank under the trees, leaving a brighter groomed centre.
         const margin = widthAtRow - Math.abs(x);
@@ -396,7 +467,7 @@ function selectTrack(r) {
         const blue = (1 - T.MathUtils.smoothstep(margin, -3, 5 + 7 * stand)) *
           shadeSide * (0.22 + 0.32 * stand);
         const pitch = -frameDir.y;
-        shade *= 0.92 + pitch * 0.23 - 0.05 * Math.cos(s / 49);
+        shade *= 0.90 + pitch * 0.34 - 0.053 * Math.cos(s / 49);
         colors.push(shade * (0.94 - blue), shade * (0.98 - blue * 0.64), shade * (1.06 - blue * 0.24));
       } else colors.push(shade * 0.92, shade * 0.97, shade);
       if (i && j)
@@ -404,10 +475,10 @@ function selectTrack(r) {
     }
   }
   let groom = canvasTex(1024, 1024, (c, w, h) => {
-    c.fillStyle = "#f5faff";
+    c.fillStyle = "#f6faff";
     c.fillRect(0, 0, w, h);
     for (let i = 0; i < w; i += 6) {
-      c.fillStyle = "#aac4dd59";
+      c.fillStyle = "#9cb6d044";
       c.fillRect(i, 0, 1.8, h);
       c.fillStyle = "#fff";
       c.fillRect(i + 2, 0, 1.5, h);
@@ -416,14 +487,17 @@ function selectTrack(r) {
       c.fillStyle = rand() < 0.5 ? "#b3cce735" : "#ffffff99";
       c.fillRect(rand() * w, rand() * h, rand() * 4, rand() * 11);
     }
-    for (let i = 0; i < 12; i++) {
-      let x = rand() * w;
-      c.strokeStyle = "#9eb8d32a";
-      c.lineWidth = 1 + rand() * 5;
-      c.beginPath();
-      c.moveTo(x, 0);
-      c.bezierCurveTo(x + 400, 300, x - 400, 724, x, h);
-      c.stroke();
+    // Fine snow grains, shallow ruts and reflected highlights.
+    const pixels=c.getImageData(0,0,w,h);
+    for(let i=0;i<pixels.data.length;i+=4) {
+      const grain=(rand()-.42)*27;
+      for(let j=0;j<3;j++) pixels.data[i+j]+=grain;
+    }
+    c.putImageData(pixels,0,0);
+    for(let i=0;i<60;i++) {
+      const x=rand()*w,z=rand()*h;
+      c.fillStyle=rand()<.5?"#ffffff60":"#879eba2b";
+      c.fillRect(x,z,.6+rand()*2,rand()*88);
     }
   });
   groom.wrapS = groom.wrapT = T.RepeatWrapping;
@@ -433,13 +507,15 @@ function selectTrack(r) {
     geo(pos, idx, colors, uv),
     new T.MeshBasicMaterial({
       map: groom,
+      lightMap: snowLightMap(),
+      lightMapIntensity: PI,
       vertexColors: true,
       side: T.DoubleSide,
     }),
   );
   let sm = new T.ShadowMaterial({
-    color: 0x375686,
-    opacity: 0.44,
+    color: 0x426599,
+    opacity: 0.52,
     side: T.DoubleSide,
     depthWrite: false,
     polygonOffset: true,
@@ -477,63 +553,72 @@ function batch(g, m) {
     groups.get(k).push([o.matrix.clone(), new T.Color(col)]);
   };
 }
+// Each canopy uses three intersecting vertical planes. Paint needles and
+// snow-laden branch tips once, then instance the geometry along the slope.
+function canopy(evergreen) {
+  const map = canvasTex(512, 1024, (c, w, h) => {
+    c.lineCap = "round";
+    function twig(x,y,u,v,width,color) {
+      c.strokeStyle = color;
+      c.lineWidth = width;
+      c.beginPath();
+      c.moveTo(x,y);
+      c.lineTo(u,v);
+      c.stroke();
+    }
+    for(let i=0;i<100;i++)
+      twig(256, h-i*10,256,h-i*10-11, 13-i*.12,"#493c37");
+    const boughs = evergreen ? 139 : 46;
+    for(let i=0;i<boughs;i++) {
+      const t = rand()**1.12;
+      const y = 18 + t*(evergreen ? 860 : 788);
+      const side = i%2 ? 1 : -1;
+      const span = (4+209*t**.88)*side*(.48+.52*rand());
+      const fall = (evergreen ? rand()*.44+.12 : rand()*.32-.65)*Math.abs(span);
+      const shade = rand()*.32+.38*(1-t)+.14+(side<0?.17:0);
+      const needles = shade < .41 ? "#152933" : shade < .63 ? "#213b41" : "#365052";
+      let lastX=256, lastY=y;
+      for(let j=1;j<=24;j++){
+        const f=j/24;
+        const x=256+span*f, v=y+fall*f-18*f**5+rand()*4;
+        twig(lastX,lastY,x,v,1+(1-f)*(evergreen?7:3),evergreen?needles:"#574946");
+        lastX=x;lastY=v;
+        const len=(1-f*.78)*(14+rand()*42)*(.38+.72*t);
+        if(evergreen) {
+          const end=x+side*len*.58;
+          twig(x,v,end,v+len,4+rand()*6,needles);
+          for(let k=0;k<6;k++) {
+            const b=rand();
+            twig(mix(x,end,b),v+b*len,mix(x,end,b)+side*(rand()-.22)*15,v+b*len+rand()*16,2.7,needles);
+          }
+          if(rand()<shade*.87)
+            twig(x-2,v-1,x+side*(4+rand()*12),v+rand()*7-5,2+rand()*6,
+              shade>.68?"#cedce5":"#829ba9");
+        } else {
+          const end=x+side*(rand()-.16)*len;
+          twig(x,v,end,v-len,1.9,"#564946");
+          twig(end,v-len,end+side*(rand()-.6)*18,v-len-13,1.4,"#5d514e");
+        }
+      }
+    }
+  });
+  const material = new T.MeshBasicMaterial({
+    map, side:T.DoubleSide, alphaTest:evergreen?.37:.18, alphaToCoverage:true
+  });
+  const pos=[], indices=[], uv=[];
+  for(let i=0;i<3;i++) {
+    const x=Math.cos(i*PI/3)*.31, z=Math.sin(i*PI/3)*.31, k=4*i;
+    pos.push(-x,0,-z,x,0,z,x,1,z,-x,1,-z);
+    uv.push(0,0,1,0,1,1,0,1);
+    indices.push(k,k+1,k+2,k,k+2,k+3);
+  }
+  return {geometry:geo(pos,indices,null,uv),material};
+}
+const fir = canopy(true), deciduous = canopy(false);
 function forest(min, ground, best) {
   const waltz = run.id === "4C";
-  let pos = [],
-    colors = [];
-  for (let k = 0; k < 7; k++) {
-    let h = 0.16 + k * 0.114,
-      r = 0.21 - k * 0.017;
-    for (let j = 0; j < 9; j++) {
-      let a = (j * 2 * PI) / 9,
-        b = a + (2 * PI) / 9,
-        t = r * (0.78 + rand() * 0.4);
-      pos.push(
-        0,
-        h + 0.25,
-        0,
-        Math.sin(a) * t,
-        h - rand() * 0.08,
-        Math.cos(a) * t,
-        Math.sin(b) * r,
-        h - 0.04,
-        Math.cos(b) * r,
-      );
-      let c = new T.Color(k > 5 ? 0x7a8882 : 0x314c4b).multiplyScalar(
-        0.5 + rand() * 0.85,
-      );
-      for (let f of [1.8, 0.7, 0.8]) colors.push(c.r * f, c.g * f, c.b * f);
-    }
-  }
-  let conifer = batch(
-      geo(pos, null, colors),
-      new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }),
-    ),
-    trunk = batch(
-      new T.CylinderGeometry(0.18, 0.66, 1, 5),
-      new T.MeshLambertMaterial({ color: 0x68514a }),
-    );
-  let branches = [];
-  for (let k = 0; k < 36; k++) {
-    let y = 0.22 + k * 0.021,
-      a = k * 2.4,
-      r = (1 - y) * (0.15 + 0.21 * rand());
-    branches.push(
-      0,
-      y,
-      0,
-      r * Math.cos(a),
-      y + 0.09,
-      r * Math.sin(a),
-      0,
-      y + 0.036,
-      0,
-    );
-  }
-  let larch = batch(
-    geo(branches),
-    new T.MeshBasicMaterial({ color: 0x765d4e, side: T.DoubleSide }),
-  );
+  const conifer=batch(fir.geometry,fir.material);
+  const larch=batch(deciduous.geometry,deciduous.material);
   for (let i = 0; i < 83000; i++) {
     let x = rand() * 2240 - 1120,
       z = rand() * 2630 - 1140,
@@ -552,32 +637,34 @@ function forest(min, ground, best) {
       continue;
     const stand = waltz && d < 75 ** 2 ? waltzTreeStand(x, z, best[k]) : null;
     if (stand !== null && rand() > stand) continue;
-    let y = ground(x, z) - 1.55,
+    let y = ground(x, z) - .95,
       h = 5 + rand() * 8,
       rot = rand() * 6;
     let pine = rand() < (stand ?? (0.54 + 0.31 * Math.sin(x / 46 + z / 35)));
-    trunk(x, y + h * 0.49, z, 0.28, h, 0.28, rot);
+
+    if (pine && d < 46 ** 2) treeShade(piste.material.lightMap,x,z,h,best[k]);
     if (pine)
       conifer(
         x,
         y,
         z,
-        h * 0.83,
+        h * (.75+.22*rand()),
         h,
-        h * 0.83,
+        h * (.75+.22*rand()),
         rot,
         rand() < 0.5 ? 0xadbdbe : 0xffffff,
       );
     else if (d < 190 ** 2) larch(x, y, z, h, h, h, rot);
   }
-  trunk();
+
   conifer();
   larch();
   // Winter stands on the opposing hills. Low detail trees stay outside the riding corridor.
-  const woods = batch(
-    new T.ConeGeometry(0.5, 1, 4, 1, true),
-    new T.MeshLambertMaterial({ color: 0xffffff }),
-  );
+  const distant=batch(fir.geometry,fir.material);
+  function woods(x,y,z,w,h,d,rot,color) {
+    if(x===undefined) return distant();
+    distant(x,y-h*.45,z,w*1.6,h,d*1.6,rot,color);
+  }
   for (let k = 0; k < 1900; k++) {
     let a = rand() * 2880 - 1440,
       b = rand() * 2880 - 1440;
@@ -609,7 +696,7 @@ function forest(min, ground, best) {
         h,
         h * 0.39,
         rand() * PI,
-        rand() < 0.42 ? 0x3b514f : 0x735f51,
+        rand() < 0.52 ? 0xaabaca : 0xe2d5cc,
       );
     }
   }
@@ -628,7 +715,7 @@ function forest(min, ground, best) {
                 waltzClearing(x, v)) continue;
             const h = 7 + rand() * 7;
             woods(x, ground(x, v) + h * 0.27, v, h * 0.53, h, h * 0.53,
-              rand() * PI, rand() < 0.75 ? 0x294440 : 0x466059);
+              rand() * PI, rand() < 0.75 ? 0xafc3c6 : 0xeef1f6);
           }
         }
       }
@@ -950,7 +1037,7 @@ function updateWorld(t) {
   sky.position.copy(cam.position);
   sky.material.uniforms.clock.value = t;
   sun.target.position.copy(rider.position);
-  sun.position.copy(rider.position).add(new V(-9, 10, 3.5));
+  sun.position.copy(rider.position).add(new V(-10, 8, 4.5));
   for (const o of decor.userData.landmarks || []) {
     o.visible = o.userData.skyline || o.position.distanceToSquared(cam.position) < 430 ** 2;
   }
