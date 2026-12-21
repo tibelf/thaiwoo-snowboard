@@ -29,12 +29,16 @@
       font-size: 13px; border-radius: 6px }
   .before { left: 12px }
   .after { right: 12px }
-  nav { justify-content: center; margin: 20px 0 10px }
+  nav { flex-wrap: wrap; justify-content: center; margin: 20px 0 10px }
   button { font: inherit; font-weight: 600; background: #1a2c3c; color: #dae8f5;
            padding: 9px 16px; border: 0; border-radius: 24px; cursor: pointer }
   button:hover { background: #30465b }
   button[aria-pressed=true] { color: #101b27; background: #ff874c }
   p { text-align: center; color: #abc0d1; margin: 0; font-size: 14px }
+  @media (max-width: 780px) {
+    nav { display: grid; grid-template-columns: repeat(3, 1fr) }
+    button { padding: 9px 3px }
+  }
   @media (max-width: 580px) {
     svg { width: 23px }
     h1, nav { gap: 5px }
@@ -56,10 +60,13 @@
   </figure>
   <nav aria-label="选择对比位置">
     <button data-spot="home" aria-pressed="true">山顶出发</button>
+    <button data-spot="235" aria-pressed="false">235 m 直滑</button>
     <button data-spot="510" aria-pressed="false">510 m 转弯</button>
+    <button data-spot="800" aria-pressed="false">800 m 推坡</button>
+    <button data-spot="1200" aria-pressed="false">1200 m 抓板</button>
     <button data-spot="1420" aria-pressed="false">1420 m 小镇</button>
   </nav>
-  <p>左右拖动分界线或按方向键，对比同一位置的游戏截图。</p>
+  <p>拖动分界线，或选中后按方向键，对比同一机位的游戏画面。</p>
 </main>
 <script>
   const slider = document.querySelector('input');
