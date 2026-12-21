@@ -35,9 +35,11 @@
   button:hover { background: #30465b }
   button[aria-pressed=true] { color: #101b27; background: #ff874c }
   p { text-align: center; color: #abc0d1; margin: 0; font-size: 14px }
-  @media (max-width: 780px) {
+  figure.solo :is(#old, .line, input, .before) { display: none }
+  @media (max-width: 980px) {
     nav { display: grid; grid-template-columns: repeat(3, 1fr) }
     button { padding: 9px 3px }
+    [data-spot=helmet] { grid-column: 1 / -1 }
   }
   @media (max-width: 580px) {
     svg { width: 23px }
@@ -65,13 +67,16 @@
     <button data-spot="800" aria-pressed="false">800 m 推坡</button>
     <button data-spot="1200" aria-pressed="false">1200 m 抓板</button>
     <button data-spot="1420" aria-pressed="false">1420 m 小镇</button>
+    <button data-spot="helmet" aria-pressed="false">第一人称</button>
   </nav>
-  <p>拖动分界线，或选中后按方向键，对比同一机位的游戏画面。</p>
+  <p>拖动分界线，或选中后按方向键，对比同一位置的游戏画面。</p>
 </main>
 <script>
   const slider = document.querySelector('input');
   const figure = document.querySelector('figure');
   const buttons = document.querySelectorAll('button');
+  const hint = document.querySelector('p');
+  const instructions = hint.textContent;
   function update() {
     figure.style.setProperty('--cut', slider.value + '%');
     document.querySelector('.before').hidden = slider.value < 18;
@@ -83,7 +88,11 @@
       for (const other of buttons) other.setAttribute('aria-pressed', other === button);
       const spot = button.dataset.spot;
       document.querySelector('#new').src = 'after-' + spot + '.jpg';
-      document.querySelector('#old').src = 'before-' + spot + '.jpg';
+      const helmet = spot === 'helmet';
+      figure.classList.toggle('solo', helmet);
+      hint.textContent = helmet ? '1190 米 · 滑行时按 1 切换第一人称，按 C 返回跟拍。' : instructions;
+      document.querySelector('.after').textContent = helmet ? '第一人称' : '新版';
+      if (!helmet) document.querySelector('#old').src = 'before-' + spot + '.jpg';
       document.querySelector('#new').alt = '新版' + button.textContent;
       document.querySelector('#old').alt = '旧版' + button.textContent;
       slider.value = spot === 'home' ? 45 : 32;
