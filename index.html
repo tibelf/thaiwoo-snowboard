@@ -1745,8 +1745,21 @@ function frame(s) {
   if (s > run.length) p.addScaledVector(dir, s - run.length);
   return { p, dir, right, up: right.clone().cross(dir) };
 }
+// Wind deposits loose snow in long, uneven banks along the groomed margins.
+function driftDepth(s, x, width = pisteWidth(s)) {
+  if (run.id !== "4C") return 0;
+  const margin = width - Math.abs(x);
+  if (margin >= 10 || margin <= -7) return 0;
+  const station = run.station ? run.station(s) : s;
+  const phase = station * .065 + Math.sign(x) * 2.3;
+  const toe = 7.8 + 2.2 * Math.sin(phase * .48);
+  const bank = 1 - T.MathUtils.smoothstep(margin, -1.2, toe);
+  return bank * T.MathUtils.smoothstep(margin, -7, -3) *
+    (.77 + .21 * Math.sin(phase) + .14 * Math.cos(phase * .37));
+}
 function point(s, x = 0, h = 0) {
   let f = frame(s);
+  f.p.y += driftDepth(s, x);
   return f.p.addScaledVector(f.right, x).addScaledVector(f.up, h);
 }
 // Bake a strip in piste coordinates for the static shadows. Keep the
@@ -1926,6 +1939,7 @@ function selectTrack(r) {
     uv = [],
     idx = [],
     colors = [],
+    looseSnow = [],
     cols = 30;
   const rows = Array.from({ length: Math.ceil((run.length + 98) / 2) + 1 },
     (_, j) => j * 2 - 27);
@@ -1939,7 +1953,9 @@ function selectTrack(r) {
         k = j * (cols + 1) + i,
         edge = clamp((Math.abs(x) - widthAtRow) / 7, 0, 1);
       let a = p.clone().addScaledVector(right, x);
-      a.y += edge * (0.36 + rand() * 0.5) - edge ** 10 * 2.6;
+      const depth = driftDepth(s, x, widthAtRow);
+      looseSnow.push(Math.min(1, depth * 2.4));
+      a.y += depth + edge * (0.36 + rand() * 0.5) - edge ** 10 * 2.6;
       pos.push(...a.toArray());
       uv.push(x / 7, s / 7);
       let shade = 1 - edge * 0.39 - rand() * 0.036 + Math.sin(x * 1.8) * 0.009;
@@ -1991,6 +2007,7 @@ function selectTrack(r) {
     geo(pos, idx, colors, uv),
     pisteSurface(groom,snowLightMap()),
   );
+  piste.geometry.setAttribute("looseSnow", new T.Float32BufferAttribute(looseSnow, 1));
   piste.receiveShadow=true;
   forest(min, ground, best);
   details(ground, min);
@@ -2634,7 +2651,9 @@ function pisteSurface(groom, shade) {
   });
   mat.onBeforeCompile = shader => {
     shader.uniforms.relief={value:snowRelief};
-    shader.fragmentShader = 'uniform sampler2D relief;\n' + shader.fragmentShader
+    shader.vertexShader = 'attribute float looseSnow; varying float cover;\n' + shader.vertexShader
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\ncover=looseSnow;');
+    shader.fragmentShader = 'uniform sampler2D relief; varying float cover;\n' + shader.fragmentShader
       .replace('#include <map_fragment>', `
         vec2 metres=vMapUv*7.;
         float range=length(vViewPosition);
@@ -2644,17 +2663,17 @@ function pisteSurface(groom, shade) {
         float dust=smoothstep(.3,.74,texture2D(relief,metres*vec2(.14,.093)).a);
         float wear=smoothstep(.12,.79,field.a*.51+crust.a*.19+dust*.30);
         float phase=(metres.x+.025*field.a+.006*crust.a+.017*dust)*152.;
-        float grooves=(1.-smoothstep(.8,3.9,fwidth(phase)))*(.97-.87*wear);
+        float grooves=(1.-smoothstep(.8,3.9,fwidth(phase)))*(.97-.87*wear)*(1.-cover);
         vec3 baked=texture2D(lightMap,vLightMapUv).rgb;
         float scrape=1.-baked.r;
         baked=mix(baked,baked*vec3(.69,.87,1.2),smoothstep(.14,.45,scrape));
         vec3 albedo=texture2D(map,vMapUv).rgb;
-        diffuseColor.rgb*=mix(vec3(.97,.985,1.),albedo,.27)*baked;
+        diffuseColor.rgb*=mix(vec3(.97,.985,1.),albedo,.27*(1.-cover))*baked;
         diffuseColor.rgb*=vec3(1.053,1.046,1.01)+.147*(field.a-.5)+.12*(crust.b-.5)
           +.132*(flecks.b-.5)+.034*grooves*cos(phase);
       `)
       .replace('#include <roughnessmap_fragment>', `
-        float roughnessFactor=.59+.27*wear-.22*scrape;
+        float roughnessFactor=mix(.59+.27*wear-.22*scrape,.91,cover);
       `)
       .replace('#include <normal_fragment_maps>', `
         vec3 dx=dFdx(-vViewPosition), dy=dFdy(-vViewPosition);
@@ -2663,6 +2682,7 @@ function pisteSurface(groom, shade) {
         vec3 across=normalize((dx*sy.y-dy*sx.y)*orientation);
         vec3 along=normalize((dy*sx.x-dx*sy.x)*orientation);
         vec2 grad=(field.rg-.5)*.22+(crust.rg-.5)*(.34+.52*wear)+(flecks.rg-.5)*.21;
+        grad+=cover*((field.rg-.5)*.42+(crust.rg-.5)*.35);
         grad.x+=.166*grooves*sin(phase);
         normal=normalize(normal+grad.x*across+grad.y*along);
       `)
@@ -3800,8 +3820,10 @@ function physics(dt) {
       (tuck ? 1.65 : 0.15) -
       0.0063 * g.v * g.v -
       Math.abs(g.lean) * 0.038 * g.v;
+    const loose = Math.min(1, driftDepth(g.s, g.x) * 2);
+    accel -= loose * (.42 + .11 * g.v) * (.35 + Math.abs(g.lean));
     if (stop) accel = -10;
-    else if (slow) accel = clamp((2.8 - g.v) * 3, -7, 3);
+    else if (slow) accel = clamp((2.8 - .55 * loose - g.v) * 3, -7 - 1.4 * loose, 3);
     g.v = clamp(g.v + dt * accel, 0, 27);
     if (keys.Space && !g.butter) g.charge = Math.min(1, g.charge + dt * 1.35);
     g.dx = mix(
@@ -3884,7 +3906,7 @@ function physics(dt) {
   }
   if (g.s >= run.length) finish();
 }
-const flakes = Array.from({ length: 530 }, () => ({
+const flakes = Array.from({ length: 900 }, () => ({
     p: new V(),
     v: new V(),
     life: 0,
@@ -3921,8 +3943,12 @@ powder.material.onBeforeCompile = shader => {
 };
 powder.frustumCulled = false;
 scene.add(powder);
+// Each cross-section has a low scraped bed and two raised lips of displaced snow.
+const trackCapacity = 600, sectionU = [0, .13, .25, .75, .87, 1];
+const sectionSize = sectionU.length, segmentVerts = sectionSize * 2;
+const segmentIndices = (sectionSize - 1) * 6;
 let trailCount = 0,
-  tracks = new Float32Array(600 * 18),
+  tracks = new Float32Array(trackCapacity * segmentVerts * 3),
   tg = new T.BufferGeometry();
 tg.setAttribute("position", new T.BufferAttribute(tracks, 3));
 let trail = mesh(
@@ -3931,55 +3957,69 @@ let trail = mesh(
   new T.MeshBasicMaterial({
     map: canvasTex(128,256,(c,w,h)=>{
       const g=c.createLinearGradient(0,0,w,0);
-      for(const [x,color] of [[0,"#ffffff00"],[.07,"#fafdffca"],[.14,"#6386aedd"],
-        [.37,"#99b1c873"],[.74,"#a6bed68a"],[.90,"#6b8badb5"],[.96,"#ffffffd0"],[1,"#ffffff00"]])
+      for(const [x,color] of [[0,"#ffffff00"],[.12,"#fafdffd9"],[.22,"#7293b1a5"],
+        [.37,"#9eb4c93c"],[.74,"#acc1d549"],[.81,"#7895b28f"],[.87,"#ffffffe0"],[1,"#ffffff00"]])
         g.addColorStop(x,color);
       c.fillStyle=g;
       c.fillRect(0,0,w,h);
-      c.fillStyle="#ffffff82";
-      for(let i=0;i<200;i++) c.fillRect((i*71)%128,(i*31)%256,i%3+1,3+i%12);
+      // Faint scrape striations break up the bed while the groom shows through.
+      c.strokeStyle="#f1f8ff32";
+      c.lineWidth=.65;
+      for(let i=0;i<90;i++) {
+        const x=8+(i*67)%112, y=(i*43)%256;
+        c.beginPath();
+        c.moveTo(x,y);
+        c.quadraticCurveTo(x+.8,y+5,x+.4,y+8+i%21);
+        c.stroke();
+      }
     }),
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.65,
     side: T.DoubleSide,
     depthWrite: false,
   }),
 );
-const trackUv = new Float32Array(600*12);
-for (let k=0;k<600;k++){
-  const v=k%10/10, w=v+.1;
-  trackUv.set([0,v,1,v,0,w,0,w,1,v,1,w],k*12);
+const trackUv = [], trackIndex = [];
+for (let k = 0; k < trackCapacity; k++) {
+  const base = k * segmentVerts;
+  for (const v of [k % 10 / 10, (k % 10 + 1) / 10])
+    for (const u of sectionU) trackUv.push(u,v);
+  for (let i = 0; i < sectionSize - 1; i++) {
+    const j = base + i;
+    trackIndex.push(j, j+1, j+sectionSize, j+sectionSize, j+1, j+sectionSize+1);
+  }
 }
-tg.setAttribute("uv",new T.BufferAttribute(trackUv,2));
+tg.setIndex(trackIndex);
+tg.setAttribute("uv",new T.Float32BufferAttribute(trackUv,2));
 trail.frustumCulled = false;
 function effects(dt, f) {
   const edge = Math.min(1.25,g.brake+Math.abs(g.lean)+g.land);
+  const loose = .35 + .65 * Math.min(1, driftDepth(g.s, g.x) * 2.4);
+  const load = edge * (.58 + .42 * loose);
   // Keep powder density stable across display rates and slow traverses.
-  g.pendingSnow = g.air ? 0 : (g.pendingSnow || 0) + g.v*dt*(7+86*edge);
+  g.pendingSnow = g.air ? 0 : (g.pendingSnow || 0) + g.v*dt*(5+110*load);
   let n = Math.floor(g.pendingSnow);
   g.pendingSnow -= n;
   flakes.forEach((o, i) => {
     if (o.life <= 0 && n-- > 0) {
-      o.life = o.duration = .18+rand()*.31;
-      o.size = i%3 ? .16+.57*rand() : 1.4+rand()*2.8;
-      const speed = Math.min(1,g.v/13)*(.22+edge*.78);
-      const side = (rand()-.5)*2;
-      o.p
-        .copy(f.p)
-        .addScaledVector(f.up, 0.08)
-        .addScaledVector(f.right, side * (.14+.54*g.brake))
-        .addScaledVector(f.dir, -.49*(1-g.brake));
-      o.v
-        .copy(f.up)
-        .multiplyScalar((.37+rand()*3.1)*speed)
-        .addScaledVector(f.dir, g.v*(.22+.46*rand()))
-        .addScaledVector(f.right, side*4.8*speed - 5*g.lean);
+      const mist = i % 3 === 0;
+      const flow = Math.sqrt(Math.min(1, g.v / 13)) * (.22 + .78 * load);
+      const side = rand() * 2 - 1;
+      o.life = o.duration = (mist ? .48 : .25) + rand() * .31;
+      o.size = mist ? 2.2 + rand() * 3.8 : .35 + rand() * .82;
+      o.mist = mist;
+      o.p.copy(f.p).addScaledVector(f.up, .045)
+        .addScaledVector(f.right, side * (.12 + .58 * g.brake))
+        .addScaledVector(f.dir, -.45 + .52 * g.brake);
+      o.v.copy(f.up).multiplyScalar((1.1 + rand() * 3.3) * flow)
+        .addScaledVector(f.dir, g.v * (.23 + .39 * rand()) + 1.6 * g.brake * flow)
+        .addScaledVector(f.right, (side * (2.4 + 3.6 * g.brake) - 6 * g.lean) * flow);
     }
     if (o.life > 0) {
       o.p.addScaledVector(o.v, dt);
-      o.v.y -= dt * 9.81;
+      o.v.y -= dt * (o.mist ? 4.8 : 9.81);
       const t = o.life/o.duration;
-      plume.setXY(i, o.size*(o.size>1 ? 1.8-t : 1),t*(o.size>1 ? .46 : 1));
+      plume.setXY(i, o.size*(o.mist ? 2.1-1.1*t : 1),t*(o.mist ? .59 : 1));
       o.life -= dt;
       o.p.toArray(spray, i * 3);
     } else spray[i * 3 + 1] = -1500;
@@ -3990,20 +4030,24 @@ function effects(dt, f) {
     return;
   }
   if (!g.prev || g.prev.p.distanceTo(f.p) > 0.12) {
-    let w = (.112 + .53*g.brake - .05*Math.abs(g.lean))*(1+.07*Math.sin(g.s*6)),
-      a = f.p.clone().addScaledVector(f.up, 0.028),
-      l = a.clone().addScaledVector(f.right, -w),
-      r = a.clone().addScaledVector(f.right, w);
+    const width = (.105 + .67*g.brake - .04*Math.abs(g.lean)) * (1 + .05*Math.sin(g.s*6));
+    const ridge = (.015 + .14*load) * (.87 + .13*Math.sin(g.s*3.2));
+    const section = sectionU.map((u,i) => {
+      let height = .019;
+      if (i === 1) height += ridge * (1 + .42*g.lean);
+      if (i === 4) height += ridge * (1 - .42*g.lean);
+      return f.p.clone().addScaledVector(f.right,(2*u-1)*width).addScaledVector(f.up,height);
+    });
     if (g.prev) {
-      let k = (trailCount++ % 600) * 18;
-      for (let p of [g.prev.l, g.prev.r, l, l, g.prev.r, r]) {
-        p.toArray(tracks, k);
-        k += 3;
+      let offset = (trailCount++ % trackCapacity) * segmentVerts * 3;
+      for (const row of [g.prev.section,section]) for (const vertex of row) {
+        vertex.toArray(tracks,offset);
+        offset += 3;
       }
       tg.attributes.position.needsUpdate = true;
-      tg.setDrawRange(0, 6 * Math.min(600, trailCount));
+      tg.setDrawRange(0, segmentIndices * Math.min(trackCapacity,trailCount));
     }
-    g.prev = { p: f.p, l, r };
+    g.prev = { p: f.p.clone(), section };
   }
 }
 function drawMap() {
@@ -4160,6 +4204,14 @@ function draw(dt) {
     s = menu ? (run.id === "4C" ? 43 : 5) : g.s,
     f = frame(s);
   f.p.addScaledVector(f.right, g.x);
+  const depth = driftDepth(s, g.x);
+  if (depth > 0) {
+    f.p.y += depth;
+    f.right.y = driftDepth(s, g.x + .5) - driftDepth(s, g.x - .5);
+    f.right.normalize();
+    f.up.crossVectors(f.right, f.dir).normalize();
+    f.dir.crossVectors(f.up, f.right).normalize();
+  }
   let k = 1 - g.butter / 0.82,
     press = g.butter ? Math.sin(k * PI) * g.turn : 0;
   const heading = Math.asin(clamp(g.dx/Math.max(g.v,2),-.86,.86));
