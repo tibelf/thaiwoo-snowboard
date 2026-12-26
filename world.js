@@ -291,8 +291,21 @@ function frame(s) {
   if (s > run.length) p.addScaledVector(dir, s - run.length);
   return { p, dir, right, up: right.clone().cross(dir) };
 }
+// Wind deposits loose snow in long, uneven banks along the groomed margins.
+function driftDepth(s, x, width = pisteWidth(s)) {
+  if (run.id !== "4C") return 0;
+  const margin = width - Math.abs(x);
+  if (margin >= 10 || margin <= -7) return 0;
+  const station = run.station ? run.station(s) : s;
+  const phase = station * .065 + Math.sign(x) * 2.3;
+  const toe = 7.8 + 2.2 * Math.sin(phase * .48);
+  const bank = 1 - T.MathUtils.smoothstep(margin, -1.2, toe);
+  return bank * T.MathUtils.smoothstep(margin, -7, -3) *
+    (.77 + .21 * Math.sin(phase) + .14 * Math.cos(phase * .37));
+}
 function point(s, x = 0, h = 0) {
   let f = frame(s);
+  f.p.y += driftDepth(s, x);
   return f.p.addScaledVector(f.right, x).addScaledVector(f.up, h);
 }
 // Bake a strip in piste coordinates for the static shadows. Keep the
@@ -472,6 +485,7 @@ function selectTrack(r) {
     uv = [],
     idx = [],
     colors = [],
+    looseSnow = [],
     cols = 30;
   const rows = Array.from({ length: Math.ceil((run.length + 98) / 2) + 1 },
     (_, j) => j * 2 - 27);
@@ -485,7 +499,9 @@ function selectTrack(r) {
         k = j * (cols + 1) + i,
         edge = clamp((Math.abs(x) - widthAtRow) / 7, 0, 1);
       let a = p.clone().addScaledVector(right, x);
-      a.y += edge * (0.36 + rand() * 0.5) - edge ** 10 * 2.6;
+      const depth = driftDepth(s, x, widthAtRow);
+      looseSnow.push(Math.min(1, depth * 2.4));
+      a.y += depth + edge * (0.36 + rand() * 0.5) - edge ** 10 * 2.6;
       pos.push(...a.toArray());
       uv.push(x / 7, s / 7);
       let shade = 1 - edge * 0.39 - rand() * 0.036 + Math.sin(x * 1.8) * 0.009;
@@ -537,6 +553,7 @@ function selectTrack(r) {
     geo(pos, idx, colors, uv),
     pisteSurface(groom,snowLightMap()),
   );
+  piste.geometry.setAttribute("looseSnow", new T.Float32BufferAttribute(looseSnow, 1));
   piste.receiveShadow=true;
   forest(min, ground, best);
   details(ground, min);

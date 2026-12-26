@@ -88,7 +88,9 @@ function pisteSurface(groom, shade) {
   });
   mat.onBeforeCompile = shader => {
     shader.uniforms.relief={value:snowRelief};
-    shader.fragmentShader = 'uniform sampler2D relief;\n' + shader.fragmentShader
+    shader.vertexShader = 'attribute float looseSnow; varying float cover;\n' + shader.vertexShader
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\ncover=looseSnow;');
+    shader.fragmentShader = 'uniform sampler2D relief; varying float cover;\n' + shader.fragmentShader
       .replace('#include <map_fragment>', `
         vec2 metres=vMapUv*7.;
         float range=length(vViewPosition);
@@ -98,17 +100,17 @@ function pisteSurface(groom, shade) {
         float dust=smoothstep(.3,.74,texture2D(relief,metres*vec2(.14,.093)).a);
         float wear=smoothstep(.12,.79,field.a*.51+crust.a*.19+dust*.30);
         float phase=(metres.x+.025*field.a+.006*crust.a+.017*dust)*152.;
-        float grooves=(1.-smoothstep(.8,3.9,fwidth(phase)))*(.97-.87*wear);
+        float grooves=(1.-smoothstep(.8,3.9,fwidth(phase)))*(.97-.87*wear)*(1.-cover);
         vec3 baked=texture2D(lightMap,vLightMapUv).rgb;
         float scrape=1.-baked.r;
         baked=mix(baked,baked*vec3(.69,.87,1.2),smoothstep(.14,.45,scrape));
         vec3 albedo=texture2D(map,vMapUv).rgb;
-        diffuseColor.rgb*=mix(vec3(.97,.985,1.),albedo,.27)*baked;
+        diffuseColor.rgb*=mix(vec3(.97,.985,1.),albedo,.27*(1.-cover))*baked;
         diffuseColor.rgb*=vec3(1.053,1.046,1.01)+.147*(field.a-.5)+.12*(crust.b-.5)
           +.132*(flecks.b-.5)+.034*grooves*cos(phase);
       `)
       .replace('#include <roughnessmap_fragment>', `
-        float roughnessFactor=.59+.27*wear-.22*scrape;
+        float roughnessFactor=mix(.59+.27*wear-.22*scrape,.91,cover);
       `)
       .replace('#include <normal_fragment_maps>', `
         vec3 dx=dFdx(-vViewPosition), dy=dFdy(-vViewPosition);
@@ -117,6 +119,7 @@ function pisteSurface(groom, shade) {
         vec3 across=normalize((dx*sy.y-dy*sx.y)*orientation);
         vec3 along=normalize((dy*sx.x-dx*sy.x)*orientation);
         vec2 grad=(field.rg-.5)*.22+(crust.rg-.5)*(.34+.52*wear)+(flecks.rg-.5)*.21;
+        grad+=cover*((field.rg-.5)*.42+(crust.rg-.5)*.35);
         grad.x+=.166*grooves*sin(phase);
         normal=normalize(normal+grad.x*across+grad.y*along);
       `)
